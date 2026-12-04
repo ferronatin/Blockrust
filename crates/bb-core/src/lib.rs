@@ -8,6 +8,7 @@
 
 pub mod element;
 pub mod group;
+pub mod mesh;
 pub mod outliner;
 pub mod project;
 pub mod texture;
@@ -15,6 +16,7 @@ pub mod transform;
 
 pub use element::{Cube, CubeFace, Element, FaceDirection, FaceTexture, OtherElement};
 pub use group::Group;
+pub use mesh::{Mesh, MeshFace};
 pub use outliner::OutlinerNode;
 pub use project::{Meta, Project, Resolution};
 pub use texture::Texture;

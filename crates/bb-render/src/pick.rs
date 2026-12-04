@@ -14,7 +14,75 @@ fn ray_box(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
     (tmax >= tmin.max(0.0)).then_some(tmin.max(0.0))
 }
 
-/// The nearest visible, unlocked cube hit by the ray, with the hit distance.
+/// Möller–Trumbore ray/triangle test (double sided).
+pub fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = origin - a;
+    let u = s.dot(p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = dir.dot(q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(q) * inv;
+    (t >= 0.0).then_some(t)
+}
+
+/// The face of a mesh hit by the ray: `(face key, distance)`.
+pub fn pick_mesh_face(
+    project: &Project,
+    mesh: &bb_core::Mesh,
+    origin: Vec3,
+    dir: Vec3,
+) -> Option<(String, f32)> {
+    let m = TransformCache::new(project).mesh_matrix(mesh);
+    let world = |k: &str| {
+        let p = mesh.vertex(k).unwrap_or_default();
+        m.transform_point3(Vec3::new(p.x as f32, p.y as f32, p.z as f32))
+    };
+    let mut best: Option<(String, f32)> = None;
+    for (key, face) in &mesh.faces {
+        for tri in mesh.triangles(face) {
+            if let Some(t) = ray_triangle(origin, dir, world(tri[0]), world(tri[1]), world(tri[2]))
+                && best.as_ref().is_none_or(|(_, b)| t < *b)
+            {
+                best = Some((key.clone(), t));
+            }
+        }
+    }
+    best
+}
+
+/// The nearest visible element (cube or mesh) hit by the ray.
+pub fn pick_element(project: &Project, origin: Vec3, dir: Vec3) -> Option<(Uuid, f32)> {
+    let mut best = pick_cube(project, origin, dir);
+    for element in &project.elements {
+        let Some(mesh) = element.as_mesh() else {
+            continue;
+        };
+        if !mesh.visibility {
+            continue;
+        }
+        if let Some((_, t)) = pick_mesh_face(project, mesh, origin, dir)
+            && best.is_none_or(|(_, b)| t < b)
+        {
+            best = Some((mesh.uuid, t));
+        }
+    }
+    best
+}
+
+/// The nearest visible cube hit by the ray, with the hit distance.
 pub fn pick_cube(project: &Project, origin: Vec3, dir: Vec3) -> Option<(Uuid, f32)> {
     let mut best: Option<(Uuid, f32)> = None;
     let transforms = TransformCache::new(project);
@@ -72,6 +140,20 @@ mod tests {
         let miss = pick_cube(&p, Vec3::new(10.0, 2.0, 50.0), Vec3::NEG_Z);
         assert!(miss.is_none());
         let _ = far;
+    }
+
+    #[test]
+    fn picks_mesh_faces() {
+        let mut p = Project::new("free");
+        let mesh = bb_core::Mesh::cube(4.0, 16.0);
+        let top_key = mesh.faces[2].0.clone();
+        let id = p.add_element(Element::Mesh(mesh), None);
+        let (hit, t) = pick_element(&p, Vec3::new(0.5, 50.0, 0.5), Vec3::NEG_Y).unwrap();
+        assert_eq!(hit, id);
+        assert!((t - 46.0).abs() < 1e-3);
+        let mesh = p.element(id).unwrap().as_mesh().unwrap();
+        let (face, _) = pick_mesh_face(&p, mesh, Vec3::new(0.5, 50.0, 0.5), Vec3::NEG_Y).unwrap();
+        assert_eq!(face, top_key);
     }
 
     #[test]

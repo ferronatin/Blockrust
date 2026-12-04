@@ -16,7 +16,7 @@ pub struct Thumbnails {
 }
 
 impl Thumbnails {
-    fn get(
+    pub fn get(
         &mut self,
         ctx: &egui::Context,
         app_texture: &bb_core::Texture,

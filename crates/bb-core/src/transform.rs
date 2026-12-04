@@ -133,6 +133,40 @@ impl TransformCache {
         self.parents.get(&uuid).is_none_or(|p| p.2)
     }
 
+    /// World matrix of a mesh: vertices are in its local space.
+    pub fn mesh_matrix(&self, mesh: &crate::Mesh) -> Mat4 {
+        let (parent, parent_origin, _) =
+            self.parents
+                .get(&mesh.uuid)
+                .copied()
+                .unwrap_or((Mat4::IDENTITY, Vec3::ZERO, true));
+        parent
+            * Mat4::from_rotation_translation(
+                rotation_quat(mesh.rotation),
+                v(mesh.origin) - parent_origin,
+            )
+    }
+
+    /// World matrix of a group (bone).
+    pub fn group_matrix(&self, project: &Project, uuid: Uuid) -> Mat4 {
+        let Some(group) = project.group(uuid) else {
+            return Mat4::IDENTITY;
+        };
+        if !project.is_bone_rig() {
+            return Mat4::IDENTITY;
+        }
+        let (parent, parent_origin, _) =
+            self.parents
+                .get(&uuid)
+                .copied()
+                .unwrap_or((Mat4::IDENTITY, Vec3::ZERO, true));
+        parent
+            * Mat4::from_rotation_translation(
+                rotation_quat(group.rotation),
+                v(group.origin) - parent_origin,
+            )
+    }
+
     /// Same as [`cube_matrix`], without walking the outliner.
     pub fn cube_matrix(&self, cube: &Cube) -> Mat4 {
         let (parent, parent_origin, _) =

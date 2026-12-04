@@ -21,6 +21,31 @@ pub const NEW_FORMATS: &[(&str, &str)] = &[
     ("free", "Generic Model"),
 ];
 
+/// Blockbench's main modes (tabs in the top right).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Edit,
+    Paint,
+    Animate,
+}
+
+/// Mesh edit mode: which mesh is being edited and what is selected in it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeshEdit {
+    pub mesh: Uuid,
+    pub vertices: Vec<String>,
+    pub faces: Vec<String>,
+}
+
+/// Primitive meshes offered in Edit > Add Mesh.
+#[derive(Clone, Copy, Debug)]
+pub enum Primitive {
+    Cube,
+    Plane,
+    Cylinder,
+}
+
 /// Something that would discard unsaved changes, waiting for confirmation.
 #[derive(Clone, Debug)]
 pub enum PendingAction {
@@ -45,6 +70,12 @@ pub struct BlockrustApp {
     pub show_grid: bool,
     pub solid_view: bool,
     pub gizmo: GizmoState,
+    pub mode: Mode,
+    pub mesh_edit: Option<MeshEdit>,
+    pub show_uv_editor: bool,
+    pub uv_view: crate::uv_panel::UvView,
+    /// Texture chosen in the textures panel (used by the UV editor and painting).
+    pub active_texture: Option<Uuid>,
     pub thumbnails: Thumbnails,
     /// Label of the edit currently being recorded by drag values and text fields.
     pub edit_label: String,
@@ -72,6 +103,11 @@ impl BlockrustApp {
             show_grid: true,
             solid_view: false,
             gizmo: GizmoState::default(),
+            mode: Mode::Edit,
+            mesh_edit: None,
+            show_uv_editor: true,
+            uv_view: Default::default(),
+            active_texture: None,
             thumbnails: Thumbnails::default(),
             edit_label: String::new(),
             pending: None,
@@ -142,7 +178,199 @@ impl BlockrustApp {
         let project = &self.project;
         self.selection
             .retain(|u| project.element(*u).is_some() || project.group(*u).is_some());
+        self.validate_mesh_edit();
         self.textures_changed();
+    }
+
+    /// Drops mesh edit selection that no longer exists (after undo, delete...).
+    pub fn validate_mesh_edit(&mut self) {
+        let Some(edit) = &mut self.mesh_edit else {
+            return;
+        };
+        match self.project.element(edit.mesh).and_then(Element::as_mesh) {
+            Some(mesh) => {
+                edit.vertices.retain(|k| mesh.vertex(k).is_some());
+                edit.faces.retain(|k| mesh.face(k).is_some());
+            }
+            None => self.mesh_edit = None,
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.mesh_edit = None;
+        self.gizmo.cancel();
+        self.changed();
+    }
+
+    // ---------------------------------------------------------- mesh edit --
+
+    /// Tab: enters vertex editing for the selected mesh, or leaves it.
+    pub fn toggle_mesh_edit(&mut self) {
+        if self.mesh_edit.take().is_some() {
+            self.set_status("Left mesh edit mode");
+        } else if let [one] = self.selection.as_slice()
+            && self
+                .project
+                .element(*one)
+                .is_some_and(|e| e.as_mesh().is_some())
+        {
+            self.mesh_edit = Some(MeshEdit {
+                mesh: *one,
+                ..Default::default()
+            });
+            self.set_status(
+                "Mesh edit mode: click vertices or faces, Shift+E extrudes, Tab leaves",
+            );
+        } else {
+            self.set_status("Select one mesh to edit its vertices (Tab)");
+        }
+        self.changed();
+    }
+
+    /// Selects a vertex (additive with Shift/Ctrl).
+    pub fn select_vertex(&mut self, key: String, additive: bool) {
+        let Some(edit) = &mut self.mesh_edit else {
+            return;
+        };
+        edit.faces.clear();
+        if additive {
+            if let Some(i) = edit.vertices.iter().position(|k| *k == key) {
+                edit.vertices.remove(i);
+            } else {
+                edit.vertices.push(key);
+            }
+        } else {
+            edit.vertices = vec![key];
+        }
+        self.changed();
+    }
+
+    /// Selects a face and its vertices.
+    pub fn select_face(&mut self, key: String, additive: bool) {
+        let Some(edit) = &mut self.mesh_edit else {
+            return;
+        };
+        let Some(mesh) = self.project.element(edit.mesh).and_then(Element::as_mesh) else {
+            return;
+        };
+        let Some(face) = mesh.face(&key) else { return };
+        if !additive {
+            edit.faces.clear();
+            edit.vertices.clear();
+        }
+        if let Some(i) = edit.faces.iter().position(|k| *k == key) {
+            edit.faces.remove(i);
+        } else {
+            edit.faces.push(key);
+            for v in &face.vertices {
+                if !edit.vertices.contains(v) {
+                    edit.vertices.push(v.clone());
+                }
+            }
+        }
+        self.changed();
+    }
+
+    pub fn select_all_vertices(&mut self) {
+        let Some(edit) = &mut self.mesh_edit else {
+            return;
+        };
+        if let Some(mesh) = self.project.element(edit.mesh).and_then(Element::as_mesh) {
+            edit.vertices = mesh.vertices.iter().map(|(k, _)| k.clone()).collect();
+            edit.faces = mesh.faces.iter().map(|(k, _)| k.clone()).collect();
+        }
+        self.changed();
+    }
+
+    pub fn extrude_selected_faces(&mut self) {
+        let Some(edit) = self.mesh_edit.clone() else {
+            return;
+        };
+        if edit.faces.is_empty() {
+            return self.set_status("Select faces to extrude (click a face in edit mode)");
+        }
+        let uv = self.project.resolution.width;
+        let moved = self.history.edit(
+            &mut self.project,
+            "Extrude",
+            Aspects::elements([edit.mesh]),
+            |p| {
+                let faces = p
+                    .element_mut(edit.mesh)
+                    .and_then(Element::as_mesh_mut)
+                    .map(|m| m.extrude_faces(&edit.faces, 1.0, uv))
+                    .unwrap_or_default();
+                (faces, Aspects::default())
+            },
+        );
+        // Keep the extruded faces selected so the gizmo can pull them further.
+        if let Some(e) = &mut self.mesh_edit {
+            e.faces.clear();
+            e.vertices.clear();
+        }
+        for f in moved {
+            self.select_face(f, true);
+        }
+        self.set_status("Extruded 1 unit: drag the gizmo to adjust");
+        self.changed();
+    }
+
+    pub fn delete_mesh_selection(&mut self) {
+        let Some(edit) = self.mesh_edit.clone() else {
+            return;
+        };
+        self.history.edit(
+            &mut self.project,
+            "Delete Mesh Parts",
+            Aspects::elements([edit.mesh]),
+            |p| {
+                if let Some(m) = p.element_mut(edit.mesh).and_then(Element::as_mesh_mut) {
+                    if edit.faces.is_empty() {
+                        m.delete_vertices(&edit.vertices);
+                    } else {
+                        m.delete_faces(&edit.faces);
+                    }
+                }
+                ((), Aspects::default())
+            },
+        );
+        self.validate_mesh_edit();
+        self.changed();
+    }
+
+    pub fn add_mesh(&mut self, primitive: Primitive) {
+        let parent = self.insertion_parent();
+        let uv = self.project.resolution.width;
+        let mut mesh = match primitive {
+            Primitive::Cube => bb_core::Mesh::cube(4.0, uv),
+            Primitive::Plane => bb_core::Mesh::plane(8.0, uv),
+            Primitive::Cylinder => bb_core::Mesh::cylinder(2.0, 4.0, 12, uv),
+        };
+        if self.project.meta.model_format == "java_block" {
+            mesh.origin = [8.0, 0.0, 8.0];
+        }
+        if let Some(g) = parent.and_then(|p| self.project.group(p)) {
+            mesh.origin = g.origin;
+        }
+        mesh.color = (self.project.elements.len() % bb_core::MARKER_COLORS.len()) as i64;
+        if let Some(t) = self.project.textures.first() {
+            for (_, f) in mesh.faces.iter_mut() {
+                f.texture = FaceTexture::Texture(t.uuid);
+            }
+        }
+        let id = self.history.edit(
+            &mut self.project,
+            "Add Mesh",
+            Aspects::structure([], []),
+            |p| {
+                let id = p.add_element(Element::Mesh(mesh), parent);
+                (id, Aspects::elements([id]))
+            },
+        );
+        self.selection = vec![id];
+        self.mesh_edit = None;
+        self.changed();
     }
 
     // ---------------------------------------------------------- selection --
@@ -435,7 +663,10 @@ impl BlockrustApp {
     }
 
     pub fn open_dialog(&mut self) {
-        let mut dialog = rfd::FileDialog::new().add_filter("Blockbench Model", &["bbmodel"]);
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("All supported", &["bbmodel", "json"])
+            .add_filter("Blockbench Model", &["bbmodel"])
+            .add_filter("Java / Bedrock model", &["json"]);
         if let Some(dir) = self.project_dir() {
             dialog = dialog.set_directory(dir);
         }
@@ -446,9 +677,23 @@ impl BlockrustApp {
 
     pub fn open_path(&mut self, path: &Path) {
         let start = std::time::Instant::now();
+        let is_json = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
         let result = std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
-            .and_then(|text| bbmodel::parse(&text).map_err(|e| e.to_string()));
+            .and_then(|text| {
+                if !is_json {
+                    return bbmodel::parse(&text).map_err(|e| e.to_string());
+                }
+                // Bedrock geometry first (it has a distinctive key), then Java.
+                if text.contains("minecraft:geometry") || text.contains("\"geometry.") {
+                    bb_formats::bedrock::parse(&text).map_err(|e| e.to_string())
+                } else {
+                    bb_formats::java_block::parse(&text, Some(path)).map_err(|e| e.to_string())
+                }
+            });
         match result {
             Ok(mut project) => {
                 if project.name.is_empty() {
@@ -458,7 +703,8 @@ impl BlockrustApp {
                         .unwrap_or_default();
                 }
                 self.project = project;
-                self.path = Some(path.to_path_buf());
+                // Imported JSON is not a project file: Save asks for a .bbmodel.
+                self.path = (!is_json).then(|| path.to_path_buf());
                 self.reset_after_load();
                 self.frame_all();
                 self.set_status(format!(
@@ -475,9 +721,44 @@ impl BlockrustApp {
     fn reset_after_load(&mut self) {
         self.history.clear();
         self.selection.clear();
+        self.mesh_edit = None;
         self.gizmo = GizmoState::default();
         self.thumbnails = Thumbnails::default();
         self.textures_changed();
+    }
+
+    /// Exports with a codec through a save dialog.
+    pub fn export(&mut self, kind: &str) {
+        let (filter, ext, text) = match kind {
+            "java" => (
+                "Java block model",
+                "json",
+                bb_formats::java_block::compile(&self.project),
+            ),
+            "bedrock" => (
+                "Bedrock geometry",
+                "geo.json",
+                bb_formats::bedrock::compile(&self.project),
+            ),
+            _ => return,
+        };
+        let name = if self.project.name.is_empty() {
+            "model"
+        } else {
+            &self.project.name
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter(filter, &["json"])
+            .set_file_name(format!("{name}.{ext}"));
+        if let Some(dir) = self.project_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
+            match std::fs::write(&path, text) {
+                Ok(()) => self.set_status(format!("Exported {}", path.display())),
+                Err(e) => self.set_status(format!("Could not export {}: {e}", path.display())),
+            }
+        }
     }
 
     pub fn save(&mut self) {
@@ -692,16 +973,45 @@ impl BlockrustApp {
             self.duplicate_selection();
         }
         if shortcut(cmd, Key::A) {
-            self.select_all();
+            if self.mesh_edit.is_some() {
+                self.select_all_vertices();
+            } else {
+                self.select_all();
+            }
         }
         if shortcut(Modifiers::NONE, Key::Delete) || shortcut(Modifiers::NONE, Key::Backspace) {
-            self.delete_selection();
+            if self.mesh_edit.is_some() {
+                self.delete_mesh_selection();
+            } else {
+                self.delete_selection();
+            }
+        }
+        if shortcut(Modifiers::NONE, Key::Tab) {
+            self.toggle_mesh_edit();
+        }
+        if shortcut(Modifiers::SHIFT, Key::E) {
+            self.extrude_selected_faces();
+        }
+        if self.mode == Mode::Edit {
+            if shortcut(Modifiers::NONE, Key::V) {
+                self.gizmo.tool = crate::gizmo::Tool::Move;
+            }
+            if shortcut(Modifiers::NONE, Key::S) {
+                self.gizmo.tool = crate::gizmo::Tool::Resize;
+            }
+            if shortcut(Modifiers::NONE, Key::R) {
+                self.gizmo.tool = crate::gizmo::Tool::Rotate;
+            }
         }
         if shortcut(Modifiers::NONE, Key::F) {
             self.frame_all();
         }
         if shortcut(Modifiers::NONE, Key::Escape) {
-            self.clear_selection();
+            if self.mesh_edit.is_some() {
+                self.toggle_mesh_edit();
+            } else {
+                self.clear_selection();
+            }
         }
     }
 
@@ -762,6 +1072,16 @@ impl BlockrustApp {
                     self.save_as();
                 }
                 ui.separator();
+                ui.menu_button("Export", |ui| {
+                    if ui.button("Java Block/Item (.json)…").clicked() {
+                        ui.close();
+                        self.export("java");
+                    }
+                    if ui.button("Bedrock Geometry (.geo.json)…").clicked() {
+                        ui.close();
+                        self.export("bedrock");
+                    }
+                });
                 if ui.button("Import Texture…").clicked() {
                     ui.close();
                     self.import_texture_dialog();
@@ -846,7 +1166,38 @@ impl BlockrustApp {
                     ui.close();
                 }
             });
+            ui.menu_button("Mesh", |ui| {
+                ui.menu_button("Add Mesh", |ui| {
+                    for (label, prim) in [("Cube", Primitive::Cube), ("Plane", Primitive::Plane), ("Cylinder", Primitive::Cylinder)] {
+                        if ui.button(label).clicked() {
+                            self.add_mesh(prim);
+                            ui.close();
+                        }
+                    }
+                });
+                let can_edit = self.mesh_edit.is_some()
+                    || matches!(self.selection.as_slice(), [one] if self.project.element(*one).is_some_and(|e| e.as_mesh().is_some()));
+                let label = if self.mesh_edit.is_some() { "Leave Edit Mode" } else { "Edit Vertices" };
+                if ui.add_enabled(can_edit, egui::Button::new(label).shortcut_text("Tab")).clicked() {
+                    self.toggle_mesh_edit();
+                    ui.close();
+                }
+                let editing = self.mesh_edit.is_some();
+                if ui.add_enabled(editing, egui::Button::new("Extrude Faces").shortcut_text("Shift+E")).clicked() {
+                    self.extrude_selected_faces();
+                    ui.close();
+                }
+                if ui.add_enabled(editing, egui::Button::new("Delete Selection").shortcut_text("Del")).clicked() {
+                    self.delete_mesh_selection();
+                    ui.close();
+                }
+                if ui.add_enabled(editing, egui::Button::new("Select All").shortcut_text("Ctrl+A")).clicked() {
+                    self.select_all_vertices();
+                    ui.close();
+                }
+            });
             ui.menu_button("View", |ui| {
+                ui.checkbox(&mut self.show_uv_editor, "UV Editor");
                 if ui.checkbox(&mut self.show_grid, "Grid").changed() {
                     self.changed();
                 }
@@ -862,6 +1213,26 @@ impl BlockrustApp {
                 {
                     self.frame_all();
                     ui.close();
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for (mode, label) in [(Mode::Animate, "Animate"), (Mode::Paint, "Paint"), (Mode::Edit, "Edit")] {
+                    if ui.selectable_label(self.mode == mode, label).clicked() && self.mode != mode {
+                        self.set_mode(mode);
+                    }
+                }
+                ui.separator();
+                if self.mode == Mode::Edit {
+                    for tool in [crate::gizmo::Tool::Rotate, crate::gizmo::Tool::Resize, crate::gizmo::Tool::Move] {
+                        let name = tool.label().split(' ').next().unwrap_or_default();
+                        if ui.selectable_label(self.gizmo.tool == tool, name).on_hover_text(tool.label()).clicked() {
+                            self.gizmo.tool = tool;
+                        }
+                    }
+                    if self.mesh_edit.is_some() {
+                        ui.separator();
+                        ui.colored_label(egui::Color32::from_rgb(0xff, 0x9e, 0x33), "Mesh edit");
+                    }
                 }
             });
             ui.menu_button("Help", |ui| {
@@ -953,6 +1324,16 @@ impl eframe::App for BlockrustApp {
 
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
+        if self.show_uv_editor && self.mode != Mode::Animate {
+            egui::Panel::bottom("uv_editor")
+                .resizable(true)
+                .default_size(if self.mode == Mode::Paint {
+                    380.0
+                } else {
+                    260.0
+                })
+                .show(ui, |ui| crate::uv_panel::show(self, ui));
+        }
         egui::Panel::left("outliner")
             .resizable(true)
             .default_size(250.0)

@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use crate::mesh::Mesh;
 use crate::{Extra, Uuid, Vec3d, new_uuid};
 
 /// The six faces of a cube, in the order Blockbench uses for rendering
@@ -272,6 +273,7 @@ pub struct OtherElement {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Element {
     Cube(Cube),
+    Mesh(Mesh),
     Other(OtherElement),
 }
 
@@ -279,6 +281,7 @@ impl Element {
     pub fn uuid(&self) -> Uuid {
         match self {
             Element::Cube(c) => c.uuid,
+            Element::Mesh(m) => m.uuid,
             Element::Other(o) => o.uuid,
         }
     }
@@ -286,6 +289,7 @@ impl Element {
     pub fn name(&self) -> &str {
         match self {
             Element::Cube(c) => &c.name,
+            Element::Mesh(m) => &m.name,
             Element::Other(o) => &o.name,
         }
     }
@@ -293,6 +297,7 @@ impl Element {
     pub fn set_name(&mut self, name: String) {
         match self {
             Element::Cube(c) => c.name = name,
+            Element::Mesh(m) => m.name = name,
             Element::Other(o) => {
                 o.data.insert("name".into(), json!(name));
                 o.name = name;
@@ -303,6 +308,7 @@ impl Element {
     pub fn kind(&self) -> &str {
         match self {
             Element::Cube(_) => "cube",
+            Element::Mesh(_) => "mesh",
             Element::Other(o) => &o.kind,
         }
     }
@@ -310,6 +316,7 @@ impl Element {
     pub fn visible(&self) -> bool {
         match self {
             Element::Cube(c) => c.visibility,
+            Element::Mesh(m) => m.visibility,
             Element::Other(o) => o
                 .data
                 .get("visibility")
@@ -321,6 +328,7 @@ impl Element {
     pub fn set_visible(&mut self, visible: bool) {
         match self {
             Element::Cube(c) => c.visibility = visible,
+            Element::Mesh(m) => m.visibility = visible,
             Element::Other(o) => {
                 o.data.insert("visibility".into(), json!(visible));
             }
@@ -341,11 +349,35 @@ impl Element {
         }
     }
 
+    pub fn as_mesh(&self) -> Option<&Mesh> {
+        match self {
+            Element::Mesh(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn as_mesh_mut(&mut self) -> Option<&mut Mesh> {
+        match self {
+            Element::Mesh(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Origin (pivot) and rotation of elements that have them.
+    pub fn origin_rotation(&self) -> Option<(Vec3d, Vec3d)> {
+        match self {
+            Element::Cube(c) => Some((c.origin, c.rotation)),
+            Element::Mesh(m) => Some((m.origin, m.rotation)),
+            Element::Other(_) => None,
+        }
+    }
+
     /// Duplicates the element with a new UUID.
     pub fn duplicate(&self) -> Element {
         let mut copy = self.clone();
         match &mut copy {
             Element::Cube(c) => c.uuid = new_uuid(),
+            Element::Mesh(m) => m.uuid = new_uuid(),
             Element::Other(o) => {
                 o.uuid = new_uuid();
                 o.data.insert("uuid".into(), json!(o.uuid.to_string()));

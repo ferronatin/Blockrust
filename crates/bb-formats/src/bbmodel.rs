@@ -5,6 +5,7 @@
 //! other data Blockrust does not edit yet survive a round trip.
 
 use bb_core::element::{Cube, CubeFace, Element, FaceDirection, FaceTexture, OtherElement};
+use bb_core::mesh::{Mesh, MeshFace};
 use bb_core::outliner::OutlinerNode;
 use bb_core::project::{FORMAT_VERSION, Meta, Project, Resolution};
 use bb_core::{Extra, Group, Texture, Uuid, Vec3d, new_uuid};
@@ -215,17 +216,8 @@ fn parse_texture(mut obj: Map<String, Value>) -> Texture {
     }
 }
 
-fn parse_face(mut obj: Map<String, Value>, textures: &[Texture]) -> CubeFace {
-    let uv = match take(&mut obj, "uv") {
-        Some(Value::Array(a)) => [
-            f64_of(a.first(), 0.0),
-            f64_of(a.get(1), 0.0),
-            f64_of(a.get(2), 0.0),
-            f64_of(a.get(3), 0.0),
-        ],
-        _ => [0.0; 4],
-    };
-    let texture = match take(&mut obj, "texture") {
+fn parse_face_texture(v: Option<Value>, textures: &[Texture]) -> FaceTexture {
+    match v {
         Some(Value::Null) => FaceTexture::Disabled,
         Some(Value::Number(n)) => n
             .as_u64()
@@ -239,7 +231,84 @@ fn parse_face(mut obj: Map<String, Value>, textures: &[Texture]) -> CubeFace {
             .map(FaceTexture::Texture)
             .unwrap_or(FaceTexture::Blank),
         _ => FaceTexture::Blank,
+    }
+}
+
+fn parse_mesh(mut obj: Map<String, Value>, textures: &[Texture]) -> Mesh {
+    take(&mut obj, "type");
+    let vertices = match take(&mut obj, "vertices") {
+        Some(Value::Object(v)) => v
+            .into_iter()
+            .map(|(k, p)| (k, vec3_of(Some(&p), [0.0; 3])))
+            .collect(),
+        _ => Vec::new(),
     };
+    let mut faces = Vec::new();
+    if let Some(Value::Object(f)) = take(&mut obj, "faces") {
+        for (key, face) in f {
+            let Value::Object(mut fobj) = face else {
+                continue;
+            };
+            let verts: Vec<String> = match take(&mut fobj, "vertices") {
+                Some(Value::Array(a)) => a
+                    .into_iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let uv_obj = match take(&mut fobj, "uv") {
+                Some(Value::Object(u)) => u,
+                _ => Map::new(),
+            };
+            let uv = verts
+                .iter()
+                .map(|k| {
+                    let a = uv_obj.get(k).and_then(Value::as_array);
+                    let uv = a.map_or([0.0, 0.0], |a| {
+                        [f64_of(a.first(), 0.0), f64_of(a.get(1), 0.0)]
+                    });
+                    (k.clone(), uv)
+                })
+                .collect();
+            let texture = parse_face_texture(take(&mut fobj, "texture"), textures);
+            faces.push((
+                key,
+                MeshFace {
+                    vertices: verts,
+                    uv,
+                    texture,
+                    extra: fobj,
+                },
+            ));
+        }
+    }
+    Mesh {
+        uuid: uuid_of(take(&mut obj, "uuid").as_ref()),
+        name: str_of(take(&mut obj, "name").as_ref()).unwrap_or_else(|| "mesh".into()),
+        origin: vec3_of(take(&mut obj, "origin").as_ref(), [0.0; 3]),
+        rotation: vec3_of(take(&mut obj, "rotation").as_ref(), [0.0; 3]),
+        color: i64_of(take(&mut obj, "color").as_ref(), 0),
+        visibility: bool_of(take(&mut obj, "visibility").as_ref(), true),
+        export: bool_of(take(&mut obj, "export").as_ref(), true),
+        locked: bool_of(take(&mut obj, "locked").as_ref(), false),
+        shading: str_of(take(&mut obj, "shading").as_ref()).unwrap_or_else(|| "flat".into()),
+        vertices,
+        faces,
+        extra: obj,
+    }
+}
+
+fn parse_face(mut obj: Map<String, Value>, textures: &[Texture]) -> CubeFace {
+    let uv = match take(&mut obj, "uv") {
+        Some(Value::Array(a)) => [
+            f64_of(a.first(), 0.0),
+            f64_of(a.get(1), 0.0),
+            f64_of(a.get(2), 0.0),
+            f64_of(a.get(3), 0.0),
+        ],
+        _ => [0.0; 4],
+    };
+    let texture = parse_face_texture(take(&mut obj, "texture"), textures);
     CubeFace {
         uv,
         texture,
@@ -261,6 +330,9 @@ fn parse_element(
         .and_then(Value::as_str)
         .unwrap_or("cube")
         .to_owned();
+    if kind == "mesh" {
+        return Element::Mesh(parse_mesh(obj, textures));
+    }
     if kind != "cube" {
         let uuid = uuid_of(obj.get("uuid"));
         obj.insert("uuid".into(), json!(uuid.to_string()));
@@ -492,23 +564,14 @@ fn face_value(face: &CubeFace, tex_index: &impl Fn(Uuid) -> Option<usize>) -> Va
         o.insert("enabled".into(), json!(false));
     }
     extend(&mut o, &face.extra);
-    match &face.texture {
-        FaceTexture::Disabled => {
-            o.insert("texture".into(), Value::Null);
-        }
-        FaceTexture::Texture(u) => {
-            if let Some(i) = tex_index(*u) {
-                o.insert("texture".into(), json!(i));
-            }
-        }
-        FaceTexture::Blank => {}
-    }
+    texture_ref(&face.texture, tex_index, &mut o);
     Value::Object(o)
 }
 
 fn element_value(element: &Element, tex_index: &impl Fn(Uuid) -> Option<usize>) -> Value {
     let c = match element {
         Element::Other(o) => return Value::Object(o.data.clone()),
+        Element::Mesh(m) => return mesh_value(m, tex_index),
         Element::Cube(c) => c,
     };
     let mut o = Map::new();
@@ -556,6 +619,62 @@ fn element_value(element: &Element, tex_index: &impl Fn(Uuid) -> Option<usize>) 
     o.insert("faces".into(), Value::Object(faces));
     o.insert("type".into(), json!("cube"));
     o.insert("uuid".into(), json!(c.uuid.to_string()));
+    Value::Object(o)
+}
+
+fn texture_ref(
+    texture: &FaceTexture,
+    tex_index: &impl Fn(Uuid) -> Option<usize>,
+    o: &mut Map<String, Value>,
+) {
+    match texture {
+        FaceTexture::Disabled => {
+            o.insert("texture".into(), Value::Null);
+        }
+        FaceTexture::Texture(u) => {
+            if let Some(i) = tex_index(*u) {
+                o.insert("texture".into(), json!(i));
+            }
+        }
+        FaceTexture::Blank => {}
+    }
+}
+
+fn mesh_value(m: &Mesh, tex_index: &impl Fn(Uuid) -> Option<usize>) -> Value {
+    let mut o = Map::new();
+    o.insert("name".into(), json!(m.name));
+    o.insert("color".into(), json!(m.color));
+    o.insert("origin".into(), vec3(m.origin));
+    o.insert("rotation".into(), vec3(m.rotation));
+    o.insert("export".into(), json!(m.export));
+    o.insert("visibility".into(), json!(m.visibility));
+    o.insert("locked".into(), json!(m.locked));
+    if m.shading != "flat" {
+        o.insert("shading".into(), json!(m.shading));
+    }
+    extend(&mut o, &m.extra);
+    let mut verts = Map::new();
+    for (k, p) in &m.vertices {
+        verts.insert(k.clone(), vec3(*p));
+    }
+    o.insert("vertices".into(), Value::Object(verts));
+    let mut faces = Map::new();
+    for (k, f) in &m.faces {
+        let mut fo = Map::new();
+        let mut uv = Map::new();
+        for v in &f.vertices {
+            let [a, b] = f.uv_of(v);
+            uv.insert(v.clone(), json!([num(a), num(b)]));
+        }
+        fo.insert("uv".into(), Value::Object(uv));
+        fo.insert("vertices".into(), json!(m.sorted_vertices(f)));
+        extend(&mut fo, &f.extra);
+        texture_ref(&f.texture, tex_index, &mut fo);
+        faces.insert(k.clone(), Value::Object(fo));
+    }
+    o.insert("faces".into(), Value::Object(faces));
+    o.insert("type".into(), json!("mesh"));
+    o.insert("uuid".into(), json!(m.uuid.to_string()));
     Value::Object(o)
 }
 

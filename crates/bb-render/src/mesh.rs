@@ -39,9 +39,18 @@ pub struct ImageSize {
     pub height: u32,
 }
 
+/// Mesh edit mode overlay: wireframe of the edited mesh and its selection.
+#[derive(Clone, Debug, Default)]
+pub struct MeshEditOverlay {
+    pub mesh: Uuid,
+    pub selected_vertices: Vec<String>,
+    pub selected_faces: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SceneOptions {
     pub selected: Vec<Uuid>,
+    pub mesh_edit: Option<MeshEditOverlay>,
     pub show_grid: bool,
     /// Draws faces with marker colors instead of textures ("solid" view).
     pub solid: bool,
@@ -51,6 +60,7 @@ impl Default for SceneOptions {
     fn default() -> Self {
         SceneOptions {
             selected: Vec::new(),
+            mesh_edit: None,
             show_grid: true,
             solid: false,
         }
@@ -200,8 +210,23 @@ impl SceneMesh {
             Vec::with_capacity(project.elements.len() * 6);
         let transforms = TransformCache::new(project);
         let selected: std::collections::HashSet<Uuid> = options.selected.iter().copied().collect();
+        let mut tris: Vec<(Option<Uuid>, [MeshVertex; 3])> = Vec::new();
 
         for element in &project.elements {
+            if let Some(mesh) = element.as_mesh() {
+                if mesh.visibility && transforms.parents_visible(mesh.uuid) {
+                    add_mesh(
+                        &mut scene,
+                        &mut tris,
+                        project,
+                        &transforms,
+                        mesh,
+                        options,
+                        selected.contains(&mesh.uuid),
+                    );
+                }
+                continue;
+            }
             let Some(cube) = element.as_cube() else {
                 continue;
             };
@@ -267,7 +292,36 @@ impl SceneMesh {
         }
 
         quads.sort_by_key(|(t, _)| *t);
+        tris.sort_by_key(|(t, _)| *t);
+        let mut tri_iter = tris.into_iter().peekable();
+        let mut push_tris_until = |scene: &mut SceneMesh, limit: Option<Option<Uuid>>| {
+            while let Some((texture, _)) = tri_iter.peek() {
+                if limit.is_some_and(|l| *texture >= l) {
+                    break;
+                }
+                let (texture, tri) = tri_iter.next().expect("peeked");
+                let base = scene.vertices.len() as u32;
+                scene.vertices.extend_from_slice(&tri);
+                let start = scene.indices.len() as u32;
+                scene.indices.extend_from_slice(&[base, base + 1, base + 2]);
+                let end = scene.indices.len() as u32;
+                match scene.batches.last_mut() {
+                    Some(b) if b.texture == texture => b.indices.end = end,
+                    _ => scene.batches.push(Batch {
+                        texture,
+                        indices: start..end,
+                    }),
+                }
+            }
+        };
+        let mut last_texture = None;
         for (texture, quad) in quads {
+            if last_texture != Some(texture) {
+                // Mesh triangles of textures sorting before this one first,
+                // so each texture still forms one contiguous batch.
+                push_tris_until(&mut scene, Some(texture));
+                last_texture = Some(texture);
+            }
             let base = scene.vertices.len() as u32;
             scene.vertices.extend_from_slice(&quad);
             let start = scene.indices.len() as u32;
@@ -289,6 +343,8 @@ impl SceneMesh {
                 }),
             }
         }
+
+        push_tris_until(&mut scene, None);
 
         if options.show_grid {
             scene.add_grid(project);
@@ -325,6 +381,81 @@ impl SceneMesh {
         let o = Vec3::new(lo, 0.001, lo);
         line(o, o + Vec3::X * 2.0, [0.9, 0.2, 0.25, 1.0]);
         line(o, o + Vec3::Z * 2.0, [0.2, 0.4, 0.95, 1.0]);
+    }
+}
+
+pub const WIRE_COLOR: [f32; 4] = [0.85, 0.85, 0.9, 0.55];
+pub const FACE_SELECTION_COLOR: [f32; 4] = [1.0, 0.62, 0.2, 1.0];
+
+#[allow(clippy::too_many_arguments)]
+fn add_mesh(
+    scene: &mut SceneMesh,
+    tris: &mut Vec<(Option<Uuid>, [MeshVertex; 3])>,
+    project: &Project,
+    transforms: &TransformCache,
+    mesh: &bb_core::Mesh,
+    options: &SceneOptions,
+    selected: bool,
+) {
+    let matrix = transforms.mesh_matrix(mesh);
+    let normal_matrix = Mat4::from_quat(matrix.to_scale_rotation_translation().1);
+    let marker = marker_color(mesh.color).map(srgb_to_linear);
+    let world = |key: &str| {
+        let p = mesh.vertex(key).unwrap_or_default();
+        matrix.transform_point3(Vec3::new(p.x as f32, p.y as f32, p.z as f32))
+    };
+    for (_, face) in &mesh.faces {
+        if face.texture == FaceTexture::Disabled {
+            continue;
+        }
+        let texture = match (&face.texture, options.solid) {
+            (FaceTexture::Texture(u), false) => project.texture(*u).filter(|t| t.visible),
+            _ => None,
+        };
+        let n = mesh.normal(face);
+        let normal = normal_matrix.transform_vector3(Vec3::new(n.x as f32, n.y as f32, n.z as f32));
+        let s = shade(normal);
+        let tint = match texture {
+            Some(_) => [s, s, s, 1.0],
+            None => [marker[0] * s, marker[1] * s, marker[2] * s, 1.0],
+        };
+        let (pw, ph) = project.uv_size(texture);
+        for tri in mesh.triangles(face) {
+            let v = tri.map(|k| {
+                let uv = face.uv_of(k);
+                MeshVertex {
+                    position: world(k).into(),
+                    uv: [(uv[0] / pw) as f32, (uv[1] / ph) as f32],
+                    color: tint,
+                }
+            });
+            tris.push((texture.map(|t| t.uuid), v));
+        }
+    }
+    let editing = options.mesh_edit.as_ref().filter(|e| e.mesh == mesh.uuid);
+    if selected || editing.is_some() {
+        for (key, face) in &mesh.faces {
+            let face_selected = editing.is_some_and(|e| e.selected_faces.contains(key));
+            let color = if face_selected {
+                FACE_SELECTION_COLOR
+            } else if editing.is_some() {
+                WIRE_COLOR
+            } else {
+                SELECTION_COLOR
+            };
+            let sorted = mesh.sorted_vertices(face);
+            for i in 0..sorted.len() {
+                let (a, b) = (sorted[i], sorted[(i + 1) % sorted.len()]);
+                scene.overlay_lines.push(LineVertex {
+                    position: world(a).into(),
+                    color,
+                });
+                scene.overlay_lines.push(LineVertex {
+                    position: world(b).into(),
+                    color,
+                });
+            }
+        }
     }
 }
 
@@ -401,6 +532,29 @@ mod tests {
         assert_eq!(plain, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]);
         let rotated = face_uvs(&c, [0.0, 0.0, 16.0, 16.0], 90.0, (16.0, 16.0), 1.0);
         assert_eq!(rotated, [[0.0, 1.0], [0.0, 0.0], [1.0, 1.0], [1.0, 0.0]]);
+    }
+
+    #[test]
+    fn meshes_and_cubes_share_texture_batches() {
+        let mut p = Project::new("free");
+        let tex = Texture::default();
+        let tid = tex.uuid;
+        p.textures.push(tex);
+        let mut mesh = bb_core::Mesh::cube(4.0, 16.0);
+        for (_, f) in mesh.faces.iter_mut() {
+            f.texture = FaceTexture::Texture(tid);
+        }
+        p.add_element(Element::Mesh(mesh), None);
+        let mut c = Cube::default();
+        for f in c.faces.iter_mut() {
+            f.texture = FaceTexture::Texture(tid);
+        }
+        p.add_element(Element::Cube(c), None);
+        p.add_element(Element::Cube(Cube::default()), None);
+        let scene = SceneMesh::build(&p, &SceneOptions::default(), &no_images);
+        // One untextured batch (second cube) and one textured batch (mesh + first cube).
+        assert_eq!(scene.batches.len(), 2, "{:?}", scene.batches);
+        assert_eq!(scene.indices.len(), 36 * 2 + 12 * 3);
     }
 
     #[test]

@@ -5,8 +5,10 @@
 mod app;
 mod gizmo;
 mod outliner_panel;
+mod paint;
 mod properties_panel;
 mod textures_panel;
+mod uv_panel;
 mod viewport_panel;
 
 fn main() -> eframe::Result {
