@@ -175,6 +175,28 @@ impl TransformCache {
             )
     }
 
+    /// World position of a point given in rest (model) space that belongs to
+    /// `node` (e.g. a locator or null object position), following the posed
+    /// parent bones.
+    pub fn point(&self, node: Uuid, rest: Vec3d) -> Vec3 {
+        let (parent, parent_origin, _) = self
+            .parents
+            .get(&node)
+            .copied()
+            .unwrap_or((Mat4::IDENTITY, Vec3::ZERO, true));
+        parent.transform_point3(v(rest) - parent_origin)
+    }
+
+    /// World matrix of the parent bone of `node` and that bone's origin.
+    pub fn parent(&self, node: Uuid) -> (Mat4, Vec3) {
+        let (m, o, _) = self
+            .parents
+            .get(&node)
+            .copied()
+            .unwrap_or((Mat4::IDENTITY, Vec3::ZERO, true));
+        (m, o)
+    }
+
     /// World matrix of a group (bone), identity in non-bone formats.
     pub fn group_matrix(&self, uuid: Uuid) -> Mat4 {
         self.groups.get(&uuid).copied().unwrap_or(Mat4::IDENTITY)

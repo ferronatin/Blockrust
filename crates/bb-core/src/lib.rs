@@ -7,6 +7,7 @@
 //! map, which is written back untouched.
 
 pub mod animation;
+pub mod controller;
 pub mod element;
 pub mod group;
 pub mod mesh;

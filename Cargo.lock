@@ -403,6 +403,7 @@ name = "bb-anim"
 version = "0.1.0"
 dependencies = [
  "bb-core",
+ "glam",
  "serde_json",
 ]
 
@@ -432,6 +433,7 @@ name = "bb-history"
 version = "0.1.0"
 dependencies = [
  "bb-core",
+ "serde_json",
 ]
 
 [[package]]
