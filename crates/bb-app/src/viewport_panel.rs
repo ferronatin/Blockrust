@@ -101,6 +101,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
                 mesh: e.mesh,
                 selected_vertices: e.vertices.clone(),
                 selected_faces: e.faces.clone(),
+            selected_edges: e.edges.clone(),
             }),
         show_grid: app.show_grid,
         solid: app.solid_view,
@@ -215,6 +216,28 @@ fn mesh_edit_click(
         app.select_vertex(key, additive);
         return;
     }
+    // Then the nearest edge within 6 px.
+    let screen: std::collections::HashMap<String, egui::Pos2> = vertex_screen_positions(app, rect).into_iter().collect();
+    let edge = app
+        .mesh_edit
+        .as_ref()
+        .and_then(|e| app.project.element(e.mesh))
+        .and_then(|e| e.as_mesh())
+        .map(|m| m.edges())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(a, b)| {
+            let (pa, pb) = (screen.get(&a)?, screen.get(&b)?);
+            let ab = *pb - *pa;
+            let t = ((pos - *pa).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+            let d = (*pa + ab * t).distance(pos);
+            (d < 6.0).then_some((a, b, d))
+        })
+        .min_by(|x, y| x.2.total_cmp(&y.2));
+    if let Some((a, b, _)) = edge {
+        app.select_edge(a, b, additive);
+        return;
+    }
     let Some(edit) = &app.mesh_edit else { return };
     let face = app
         .project
@@ -227,6 +250,7 @@ fn mesh_edit_click(
             if let Some(e) = &mut app.mesh_edit {
                 e.vertices.clear();
                 e.faces.clear();
+                e.edges.clear();
             }
             app.changed();
         }

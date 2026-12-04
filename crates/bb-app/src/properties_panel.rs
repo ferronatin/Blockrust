@@ -285,9 +285,10 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
     if let Some(edit) = app.mesh_edit.clone().filter(|e| e.mesh == id) {
         ui.add_space(6.0);
         ui.strong("Edit mode");
-        ui.label(format!(
-            "{} vertices · {} faces selected",
+                ui.label(format!(
+            "{} vertices · {} edges · {} faces selected",
             edit.vertices.len(),
+            edit.edges.len(),
             edit.faces.len()
         ));
         if let Some(center) = m.center_of(edit.vertices.iter().map(String::as_str)) {
@@ -303,6 +304,12 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         ui.horizontal(|ui| {
             if ui.button("Extrude").on_hover_text("Shift+E").clicked() {
                 app.extrude_selected_faces();
+            }
+            if ui.button("Loop Cut").on_hover_text("Ctrl+R: select an edge first").clicked() {
+                app.loop_cut_selected();
+            }
+            if ui.button("Knife").on_hover_text("K: select two vertices of one face").clicked() {
+                app.knife_selected();
             }
             if ui.button("Delete").on_hover_text("Del").clicked() {
                 app.delete_mesh_selection();

@@ -45,6 +45,7 @@ pub struct MeshEditOverlay {
     pub mesh: Uuid,
     pub selected_vertices: Vec<String>,
     pub selected_faces: Vec<String>,
+    pub selected_edges: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -479,6 +480,13 @@ fn add_mesh(
                     position: world(b).into(),
                     color,
                 });
+            }
+        }
+        // Selected edges on top, thick enough to see: drawn twice slightly apart.
+        if let Some(e) = editing {
+            for (a, b) in &e.selected_edges {
+                scene.overlay_lines.push(LineVertex { position: world(a).into(), color: FACE_SELECTION_COLOR });
+                scene.overlay_lines.push(LineVertex { position: world(b).into(), color: FACE_SELECTION_COLOR });
             }
         }
     }

@@ -36,6 +36,7 @@ pub struct MeshEdit {
     pub mesh: Uuid,
     pub vertices: Vec<String>,
     pub faces: Vec<String>,
+    pub edges: Vec<(String, String)>,
 }
 
 /// Primitive meshes offered in Edit > Add Mesh.
@@ -44,6 +45,8 @@ pub enum Primitive {
     Cube,
     Plane,
     Cylinder,
+    Sphere,
+    Cone,
 }
 
 /// Something that would discard unsaved changes, waiting for confirmation.
@@ -195,6 +198,7 @@ impl BlockrustApp {
             Some(mesh) => {
                 edit.vertices.retain(|k| mesh.vertex(k).is_some());
                 edit.faces.retain(|k| mesh.face(k).is_some());
+                edit.edges.retain(|(a, b)| !mesh.faces_with_edge(a, b).is_empty());
             }
             None => self.mesh_edit = None,
         }
@@ -239,6 +243,7 @@ impl BlockrustApp {
             return;
         };
         edit.faces.clear();
+        edit.edges.clear();
         if additive {
             if let Some(i) = edit.vertices.iter().position(|k| *k == key) {
                 edit.vertices.remove(i);
@@ -247,6 +252,85 @@ impl BlockrustApp {
             }
         } else {
             edit.vertices = vec![key];
+        }
+        self.changed();
+    }
+
+    /// Selects an edge and its two vertices.
+    pub fn select_edge(&mut self, a: String, b: String, additive: bool) {
+        let Some(edit) = &mut self.mesh_edit else { return };
+        edit.faces.clear();
+        if !additive {
+            edit.edges.clear();
+            edit.vertices.clear();
+        }
+        let same = |e: &(String, String)| (e.0 == a && e.1 == b) || (e.0 == b && e.1 == a);
+        if let Some(i) = edit.edges.iter().position(same) {
+            edit.edges.remove(i);
+        } else {
+            for v in [&a, &b] {
+                if !edit.vertices.contains(v) {
+                    edit.vertices.push(v.clone());
+                }
+            }
+            edit.edges.push((a, b));
+        }
+        self.changed();
+    }
+
+    /// Loop cut through the selected edge (or the edge between the two
+    /// selected vertices).
+    pub fn loop_cut_selected(&mut self) {
+        let Some(edit) = self.mesh_edit.clone() else { return };
+        let edge = edit.edges.last().cloned().or_else(|| match edit.vertices.as_slice() {
+            [a, b] => Some((a.clone(), b.clone())),
+            _ => None,
+        });
+        let Some((a, b)) = edge else {
+            return self.set_status("Loop cut: select the edge the new loop should cross (click an edge)");
+        };
+        let new = self.history.edit(&mut self.project, "Loop Cut", Aspects::elements([edit.mesh]), |p| {
+            let keys = p
+                .element_mut(edit.mesh)
+                .and_then(Element::as_mesh_mut)
+                .map(|m| m.loop_cut(&a, &b, 0.5))
+                .unwrap_or_default();
+            (keys, Aspects::default())
+        });
+        if new.is_empty() {
+            self.set_status("Loop cut needs quads on both sides of the edge");
+        } else {
+            self.set_status(format!("Loop cut: {} new vertices", new.len()));
+            if let Some(e) = &mut self.mesh_edit {
+                e.vertices = new;
+                e.faces.clear();
+                e.edges.clear();
+            }
+        }
+        self.changed();
+    }
+
+    /// Knife: connects the two selected vertices across their shared face.
+    pub fn knife_selected(&mut self) {
+        let Some(edit) = self.mesh_edit.clone() else { return };
+        let [a, b] = edit.vertices.as_slice() else {
+            return self.set_status("Knife: select exactly two vertices of the same face");
+        };
+        let (a, b) = (a.clone(), b.clone());
+        let done = self.history.edit(&mut self.project, "Knife", Aspects::elements([edit.mesh]), |p| {
+            let r = p
+                .element_mut(edit.mesh)
+                .and_then(Element::as_mesh_mut)
+                .and_then(|m| m.connect_vertices(&a, &b));
+            (r.is_some(), Aspects::default())
+        });
+        if done {
+            if let Some(e) = &mut self.mesh_edit {
+                e.edges = vec![(a, b)];
+            }
+            self.set_status("Knife: face split in two");
+        } else {
+            self.set_status("Knife: the two vertices must share a face and not already be connected");
         }
         self.changed();
     }
@@ -264,6 +348,7 @@ impl BlockrustApp {
             edit.faces.clear();
             edit.vertices.clear();
         }
+        edit.edges.clear();
         if let Some(i) = edit.faces.iter().position(|k| *k == key) {
             edit.faces.remove(i);
         } else {
@@ -330,13 +415,16 @@ impl BlockrustApp {
             "Delete Mesh Parts",
             Aspects::elements([edit.mesh]),
             |p| {
-                if let Some(m) = p.element_mut(edit.mesh).and_then(Element::as_mesh_mut) {
-                    if edit.faces.is_empty() {
-                        m.delete_vertices(&edit.vertices);
-                    } else {
-                        m.delete_faces(&edit.faces);
-                    }
+                            if let Some(m) = p.element_mut(edit.mesh).and_then(Element::as_mesh_mut) {
+                if !edit.faces.is_empty() {
+                    m.delete_faces(&edit.faces);
+                } else if !edit.edges.is_empty() {
+                    let faces: Vec<String> = edit.edges.iter().flat_map(|(a, b)| m.faces_with_edge(a, b)).collect();
+                    m.delete_faces(&faces);
+                } else {
+                    m.delete_vertices(&edit.vertices);
                 }
+            }
                 ((), Aspects::default())
             },
         );
@@ -351,6 +439,8 @@ impl BlockrustApp {
             Primitive::Cube => bb_core::Mesh::cube(4.0, uv),
             Primitive::Plane => bb_core::Mesh::plane(8.0, uv),
             Primitive::Cylinder => bb_core::Mesh::cylinder(2.0, 4.0, 12, uv),
+            Primitive::Sphere => bb_core::Mesh::icosphere(2.0, 1, uv),
+            Primitive::Cone => bb_core::Mesh::cone(2.0, 4.0, 8, uv),
         };
         if self.project.meta.model_format == "java_block" {
             mesh.origin = [8.0, 0.0, 8.0];
@@ -1045,6 +1135,12 @@ impl BlockrustApp {
         if shortcut(Modifiers::SHIFT, Key::E) {
             self.extrude_selected_faces();
         }
+        if self.mesh_edit.is_some() && shortcut(cmd, Key::R) {
+            self.loop_cut_selected();
+        }
+        if self.mesh_edit.is_some() && shortcut(Modifiers::NONE, Key::K) {
+            self.knife_selected();
+        }
         if self.mode != Mode::Paint {
             if shortcut(Modifiers::NONE, Key::V) {
                 self.gizmo.tool = crate::gizmo::Tool::Move;
@@ -1247,7 +1343,22 @@ impl BlockrustApp {
                     self.extrude_selected_faces();
                     ui.close();
                 }
-                if ui.add_enabled(editing, egui::Button::new("Delete Selection").shortcut_text("Del")).clicked() {
+                                if ui
+                    .add_enabled(editing, egui::Button::new("Loop Cut").shortcut_text("Ctrl+R"))
+                    .clicked()
+                {
+                    self.loop_cut_selected();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(editing, egui::Button::new("Knife (connect 2 vertices)").shortcut_text("K"))
+                    .clicked()
+                {
+                    self.knife_selected();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(editing, egui::Button::new("Delete Selection").shortcut_text("Del")).clicked() {
                     self.delete_mesh_selection();
                     ui.close();
                 }
