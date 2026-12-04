@@ -441,6 +441,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bb-texture"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bb-core",
+ "image",
+ "serde_json",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -507,6 +517,7 @@ dependencies = [
  "bb-formats",
  "bb-history",
  "bb-render",
+ "bb-texture",
  "eframe",
  "glam",
  "image",

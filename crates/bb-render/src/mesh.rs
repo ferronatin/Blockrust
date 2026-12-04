@@ -93,7 +93,7 @@ fn shade(normal: Vec3) -> f32 {
 }
 
 /// The four corners of a face, in `setShape` order.
-fn face_corners(dir: FaceDirection, f: Vec3, t: Vec3) -> [Vec3; 4] {
+pub fn face_corners(dir: FaceDirection, f: Vec3, t: Vec3) -> [Vec3; 4] {
     let p = Vec3::new;
     match dir {
         FaceDirection::East => [
@@ -167,6 +167,28 @@ fn face_uvs(
         [u(uv[2]), v(uv[3])],
     ];
     let mut rot = rotation;
+    while rot > 0.0 {
+        let a = arr[0];
+        arr[0] = arr[2];
+        arr[2] = arr[3];
+        arr[3] = arr[1];
+        arr[1] = a;
+        rot -= 90.0;
+    }
+    arr
+}
+
+/// UVs of the four face corners in texture pixels (rotation applied), in
+/// the same order as [`face_corners`].
+pub fn face_uv_corners(cube: &Cube, dir: FaceDirection) -> [[f64; 2]; 4] {
+    let uv = cube.effective_uv(dir);
+    let mut arr = [
+        [uv[0], uv[1]],
+        [uv[2], uv[1]],
+        [uv[0], uv[3]],
+        [uv[2], uv[3]],
+    ];
+    let mut rot = cube.face(dir).rotation;
     while rot > 0.0 {
         let a = arr[0];
         arr[0] = arr[2];

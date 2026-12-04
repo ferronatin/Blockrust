@@ -421,6 +421,58 @@ impl Viewport {
         }
     }
 
+    /// Replaces a texture's pixels directly (live painting), without going
+    /// through the project. The next [`Viewport::sync_textures`] after the
+    /// project texture changes reloads it from the project as usual.
+    pub fn update_texture_image(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        uuid: Uuid,
+        image: &image::RgbaImage,
+    ) {
+        let (w, h) = image.dimensions();
+        let fingerprint = self.textures.get(&uuid).map_or(0, |t| t.fingerprint);
+        let same_size = self
+            .textures
+            .get(&uuid)
+            .is_some_and(|t| t.size.width == w && t.size.height == h);
+        if same_size {
+            let t = &self.textures[&uuid];
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &t._texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                image.as_raw(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        } else {
+            let gpu = create_texture(
+                device,
+                queue,
+                &self.texture_layout,
+                &self.sampler,
+                w,
+                h,
+                image.as_raw(),
+                fingerprint,
+            );
+            self.textures.insert(uuid, gpu);
+        }
+    }
+
     /// Pixel size of an uploaded texture.
     pub fn image_size(&self, uuid: Uuid) -> Option<ImageSize> {
         self.textures.get(&uuid).map(|t| t.size)

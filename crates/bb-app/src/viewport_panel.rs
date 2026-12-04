@@ -5,7 +5,7 @@ use bb_render::{SceneMesh, SceneOptions, Viewport};
 use eframe::egui::{self, Color32, Rect, Sense, pos2};
 use glam::Vec2;
 
-use crate::app::BlockrustApp;
+use crate::app::{BlockrustApp, Mode};
 
 pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -20,8 +20,11 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         return;
     };
 
-    // --- gizmo first: it may claim the pointer ---
-    let gizmo_owns_pointer = crate::gizmo::interact(app, ui, rect, &response);
+    // --- tools first: they may claim the pointer ---
+    let gizmo_owns_pointer = match app.mode {
+        Mode::Paint => crate::paint::viewport_interact(app, ui, &response, rect),
+        _ => crate::gizmo::interact(app, ui, rect, &response),
+    };
 
     // --- navigation (Blockbench: left drag rotates, right/middle drag pans) ---
     if !gizmo_owns_pointer {
@@ -46,6 +49,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
     // --- picking ---
     if response.clicked()
         && !gizmo_owns_pointer
+        && app.mode != Mode::Paint
         && let Some(pos) = response.interact_pointer_pos()
     {
         let ndc = Vec2::new(
@@ -95,6 +99,12 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         app.synced_textures_revision = Some(app.textures_revision);
         app.rendered_revision = None;
     }
+    for (uuid, image) in crate::paint::take_gpu_updates(app) {
+        if let Some(vp) = app.viewport.as_mut() {
+            vp.update_texture_image(device, queue, uuid, &image);
+        }
+    }
+    let viewport = app.viewport.as_mut().expect("created above");
     if let Some(options) = options {
         let scene = SceneMesh::build(&app.project, &options, &|u| viewport.image_size(u));
         viewport.upload_scene(device, queue, &scene);
@@ -134,7 +144,9 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         Color32::WHITE,
     );
     paint_vertices(app, ui, rect);
-    crate::gizmo::paint(app, ui, rect);
+    if app.mode != Mode::Paint {
+        crate::gizmo::paint(app, ui, rect);
+    }
 
     if app.project.elements.is_empty() {
         ui.painter().text(

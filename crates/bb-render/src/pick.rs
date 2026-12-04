@@ -16,6 +16,18 @@ fn ray_box(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
 
 /// Möller–Trumbore ray/triangle test (double sided).
 pub fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    ray_triangle_bary(origin, dir, a, b, c).map(|(t, _, _)| t)
+}
+
+/// Like [`ray_triangle`], also returning the barycentric `u`, `v` of the hit
+/// (weights of `b` and `c`).
+pub fn ray_triangle_bary(
+    origin: Vec3,
+    dir: Vec3,
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+) -> Option<(f32, f32, f32)> {
     let e1 = b - a;
     let e2 = c - a;
     let p = dir.cross(e2);
@@ -35,7 +47,117 @@ pub fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Optio
         return None;
     }
     let t = e2.dot(q) * inv;
-    (t >= 0.0).then_some(t)
+    (t >= 0.0).then_some((t, u, v))
+}
+
+/// Where a paint stroke lands: the element, the texture of the face that was
+/// hit and the UV (texture pixels in project UV space) under the ray.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintHit {
+    pub element: Uuid,
+    pub texture: Option<Uuid>,
+    pub uv: [f64; 2],
+    pub distance: f32,
+}
+
+fn face_texture(t: &bb_core::FaceTexture) -> Option<Uuid> {
+    match t {
+        bb_core::FaceTexture::Texture(u) => Some(*u),
+        _ => None,
+    }
+}
+
+/// Finds the textured point under the ray, for painting on the model.
+pub fn pick_paint(project: &Project, origin: Vec3, dir: Vec3) -> Option<PaintHit> {
+    use bb_core::element::FaceDirection;
+    let transforms = TransformCache::new(project);
+    let mut best: Option<PaintHit> = None;
+    let mut consider = |hit: PaintHit| {
+        if best.as_ref().is_none_or(|b| hit.distance < b.distance) {
+            best = Some(hit);
+        }
+    };
+    for element in &project.elements {
+        match element {
+            bb_core::Element::Cube(cube)
+                if cube.visibility && transforms.parents_visible(cube.uuid) =>
+            {
+                let m = transforms.cube_matrix(cube);
+                let inv = m.inverse();
+                let (lo, ld) = (inv.transform_point3(origin), inv.transform_vector3(dir));
+                let (min, max) = cube_local_bounds(cube);
+                let Some(t_local) = ray_box(lo, ld, min, max) else {
+                    continue;
+                };
+                let p = lo + ld * t_local;
+                // The face whose plane the hit point lies on.
+                let candidates = [
+                    (FaceDirection::East, (p.x - max.x).abs()),
+                    (FaceDirection::West, (p.x - min.x).abs()),
+                    (FaceDirection::Up, (p.y - max.y).abs()),
+                    (FaceDirection::Down, (p.y - min.y).abs()),
+                    (FaceDirection::South, (p.z - max.z).abs()),
+                    (FaceDirection::North, (p.z - min.z).abs()),
+                ];
+                let (face_dir, _) = candidates
+                    .into_iter()
+                    .filter(|(d, _)| cube.face(*d).texture != bb_core::FaceTexture::Disabled)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))?;
+                let corners = crate::mesh::face_corners(face_dir, min, max);
+                let uvs = crate::mesh::face_uv_corners(cube, face_dir);
+                let (c0, c1, c2) = (corners[0], corners[1], corners[2]);
+                let s = ((p - c0).dot(c1 - c0) / (c1 - c0).length_squared().max(1e-9)) as f64;
+                let t = ((p - c0).dot(c2 - c0) / (c2 - c0).length_squared().max(1e-9)) as f64;
+                let uv = [
+                    uvs[0][0] + s * (uvs[1][0] - uvs[0][0]) + t * (uvs[2][0] - uvs[0][0]),
+                    uvs[0][1] + s * (uvs[1][1] - uvs[0][1]) + t * (uvs[2][1] - uvs[0][1]),
+                ];
+                let distance = (m.transform_point3(p) - origin).length();
+                consider(PaintHit {
+                    element: cube.uuid,
+                    texture: face_texture(&cube.face(face_dir).texture),
+                    uv,
+                    distance,
+                });
+            }
+            bb_core::Element::Mesh(mesh)
+                if mesh.visibility && transforms.parents_visible(mesh.uuid) =>
+            {
+                let m = transforms.mesh_matrix(mesh);
+                let world = |k: &str| {
+                    let p = mesh.vertex(k).unwrap_or_default();
+                    m.transform_point3(Vec3::new(p.x as f32, p.y as f32, p.z as f32))
+                };
+                for (_, face) in &mesh.faces {
+                    for tri in mesh.triangles(face) {
+                        if let Some((t, u, v)) = ray_triangle_bary(
+                            origin,
+                            dir,
+                            world(tri[0]),
+                            world(tri[1]),
+                            world(tri[2]),
+                        ) {
+                            let (a, b, c) =
+                                (face.uv_of(tri[0]), face.uv_of(tri[1]), face.uv_of(tri[2]));
+                            let w = (1.0 - u - v) as f64;
+                            let (u, v) = (u as f64, v as f64);
+                            consider(PaintHit {
+                                element: mesh.uuid,
+                                texture: face_texture(&face.texture),
+                                uv: [
+                                    w * a[0] + u * b[0] + v * c[0],
+                                    w * a[1] + u * b[1] + v * c[1],
+                                ],
+                                distance: t,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    best
 }
 
 /// The face of a mesh hit by the ray: `(face key, distance)`.
@@ -154,6 +276,31 @@ mod tests {
         let mesh = p.element(id).unwrap().as_mesh().unwrap();
         let (face, _) = pick_mesh_face(&p, mesh, Vec3::new(0.5, 50.0, 0.5), Vec3::NEG_Y).unwrap();
         assert_eq!(face, top_key);
+    }
+
+    #[test]
+    fn paint_hit_gives_face_uv() {
+        let mut p = Project::new("java_block");
+        let tex = bb_core::Texture::default();
+        let tid = tex.uuid;
+        p.textures.push(tex);
+        let mut c = Cube {
+            from: [0.0, 0.0, 0.0],
+            to: [16.0, 16.0, 16.0],
+            ..Default::default()
+        };
+        let up = c.face_mut(bb_core::element::FaceDirection::Up);
+        up.texture = bb_core::FaceTexture::Texture(tid);
+        up.uv = [0.0, 0.0, 16.0, 16.0];
+        p.add_element(Element::Cube(c), None);
+        // Straight down onto the top face at x=4, z=12.
+        let hit = pick_paint(&p, Vec3::new(4.0, 40.0, 12.0), Vec3::NEG_Y).unwrap();
+        assert_eq!(hit.texture, Some(tid));
+        assert!(
+            (hit.uv[0] - 4.0).abs() < 1e-4 && (hit.uv[1] - 12.0).abs() < 1e-4,
+            "{:?}",
+            hit.uv
+        );
     }
 
     #[test]

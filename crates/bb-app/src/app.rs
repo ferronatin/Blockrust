@@ -76,6 +76,7 @@ pub struct BlockrustApp {
     pub uv_view: crate::uv_panel::UvView,
     /// Texture chosen in the textures panel (used by the UV editor and painting).
     pub active_texture: Option<Uuid>,
+    pub paint: crate::paint::PaintState,
     pub thumbnails: Thumbnails,
     /// Label of the edit currently being recorded by drag values and text fields.
     pub edit_label: String,
@@ -108,6 +109,7 @@ impl BlockrustApp {
             show_uv_editor: true,
             uv_view: Default::default(),
             active_texture: None,
+            paint: Default::default(),
             thumbnails: Thumbnails::default(),
             edit_label: String::new(),
             pending: None,
@@ -149,7 +151,7 @@ impl BlockrustApp {
     /// Closes the open widget edit once the pointer is released and no text
     /// field has focus, so a whole drag becomes one undo step.
     fn finish_idle_edit(&mut self, ctx: &egui::Context) {
-        if !self.history.is_editing() || self.gizmo.is_dragging() {
+        if !self.history.is_editing() || self.gizmo.is_dragging() || self.paint.is_painting() {
             return;
         }
         let busy = ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
@@ -724,6 +726,8 @@ impl BlockrustApp {
         self.mesh_edit = None;
         self.gizmo = GizmoState::default();
         self.thumbnails = Thumbnails::default();
+        self.active_texture = None;
+        self.paint.reset_canvases();
         self.textures_changed();
     }
 
@@ -866,6 +870,34 @@ impl BlockrustApp {
         self.set_status(format!("Imported texture {}", path.display()));
     }
 
+    /// Creates a transparent texture of the project's texture size.
+    pub fn new_texture(&mut self) {
+        let (w, h) = (
+            self.project.resolution.width.max(1.0) as u32,
+            self.project.resolution.height.max(1.0) as u32,
+        );
+        let mut texture = Texture {
+            name: format!("texture{}.png", self.project.textures.len() + 1),
+            ..Default::default()
+        };
+        bb_texture::Canvas::blank(w, h).write_to(&mut texture);
+        texture.uv_width = Some(self.project.resolution.width);
+        texture.uv_height = Some(self.project.resolution.height);
+        let tid = texture.uuid;
+        self.history.edit(
+            &mut self.project,
+            "Create Texture",
+            Aspects::default().with_textures(),
+            |p| {
+                p.textures.push(texture);
+                ((), Aspects::default())
+            },
+        );
+        self.active_texture = Some(tid);
+        self.textures_changed();
+        self.set_status("Created a blank texture: apply it to cubes, then paint");
+    }
+
     pub fn apply_texture_to_selection(&mut self, texture: Uuid) {
         let ids = self.selected_elements();
         if ids.is_empty() {
@@ -968,6 +1000,9 @@ impl BlockrustApp {
         }
         if text_focus {
             return;
+        }
+        if self.mode == Mode::Paint {
+            crate::paint::shortcuts(self, ctx);
         }
         if shortcut(cmd, Key::D) {
             self.duplicate_selection();
@@ -1343,13 +1378,18 @@ impl eframe::App for BlockrustApp {
             .default_size(280.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    crate::properties_panel::show(self, ui);
+                    if self.mode == Mode::Paint {
+                        crate::paint::layers_panel(self, ui);
+                    } else {
+                        crate::properties_panel::show(self, ui);
+                    }
                     ui.add_space(12.0);
                     crate::textures_panel::show(self, ui);
                 });
             });
         egui::CentralPanel::no_frame().show(ui, |ui| crate::viewport_panel::show(self, ui, frame));
 
+        crate::paint::end_stroke_if_released(self, &ctx);
         self.confirm_dialog(&ctx);
         self.finish_idle_edit(&ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
