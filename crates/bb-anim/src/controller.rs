@@ -238,9 +238,11 @@ mod tests {
             loop_mode: "loop".into(),
             ..Default::default()
         };
-        walk.animator_mut(g, "body")
-            .keyframes
-            .push(Keyframe::new("rotation", 0.0, [40.0, 0.0, 0.0]));
+        walk.animator_mut(g, "body").keyframes.push(Keyframe::new(
+            "rotation",
+            0.0,
+            [40.0, 0.0, 0.0],
+        ));
         let walk_id = walk.uuid.to_string();
         p.animations.push(walk);
 

@@ -301,8 +301,7 @@ impl OtherElement {
     }
 
     pub fn set_position(&mut self, p: Vec3d) {
-        self.data
-            .insert("position".into(), serde_json::json!(p));
+        self.data.insert("position".into(), serde_json::json!(p));
     }
 
     /// A string property such as `ik_target`, empty when unset.
@@ -316,7 +315,10 @@ impl OtherElement {
     }
 
     pub fn bool_field(&self, key: &str) -> bool {
-        self.data.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+        self.data
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
     }
 }
 

@@ -141,7 +141,11 @@ fn brush_strength(brush: &BrushSettings, dx: i64, dy: i64) -> f32 {
         BrushShape::Square => 1.0,
         BrushShape::Round => {
             // Pixel centres; even sizes are centred between pixels.
-            let off = if brush.size % 2 == 0 { 0.5 } else { 0.0 };
+            let off = if brush.size.is_multiple_of(2) {
+                0.5
+            } else {
+                0.0
+            };
             let (fx, fy) = (dx as f32 + off, dy as f32 + off);
             let dist = (fx * fx + fy * fy).sqrt();
             let r = size / 2.0;
@@ -416,7 +420,9 @@ impl Canvas {
         for y in y0..y1 {
             for x in x0..x1 {
                 if let Some((lx, ly)) = self.to_layer(layer, x, y) {
-                    self.layers[layer].image.put_pixel(lx, ly, Rgba([0, 0, 0, 0]));
+                    self.layers[layer]
+                        .image
+                        .put_pixel(lx, ly, Rgba([0, 0, 0, 0]));
                 }
             }
         }
@@ -469,7 +475,15 @@ impl Canvas {
     }
 
     /// Flood fill limited to a selection rectangle.
-    pub fn fill_clipped(&mut self, layer: usize, x: i64, y: i64, color: [u8; 4], tolerance: u8, clip: Option<ClipRect>) -> usize {
+    pub fn fill_clipped(
+        &mut self,
+        layer: usize,
+        x: i64,
+        y: i64,
+        color: [u8; 4],
+        tolerance: u8,
+        clip: Option<ClipRect>,
+    ) -> usize {
         if !inside(clip, x, y) {
             return 0;
         }
@@ -494,7 +508,11 @@ impl Canvas {
             let idx = (py * w + px) as usize;
             if seen[idx]
                 || !close(img.get_pixel(px, py))
-                || !inside(clip, px as i64 + offset[0] as i64, py as i64 + offset[1] as i64)
+                || !inside(
+                    clip,
+                    px as i64 + offset[0] as i64,
+                    py as i64 + offset[1] as i64,
+                )
             {
                 continue;
             }
@@ -659,7 +677,16 @@ mod tests {
     fn selection_clips_tools() {
         let mut c = Canvas::blank(8, 8);
         let clip = Some([2, 2, 4, 4]);
-        c.stroke(0, (0, 3), (7, 3), &BrushSettings { clip, ..brush(RED, 1) }, false);
+        c.stroke(
+            0,
+            (0, 3),
+            (7, 3),
+            &BrushSettings {
+                clip,
+                ..brush(RED, 1)
+            },
+            false,
+        );
         let painted = c.composite().pixels().filter(|p| p.0 == RED).count();
         assert_eq!(painted, 2);
         let filled = c.fill_clipped(0, 2, 2, BLUE, 0, clip);

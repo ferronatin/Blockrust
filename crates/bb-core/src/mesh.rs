@@ -456,7 +456,11 @@ impl Mesh {
 
 /// Unordered edge key.
 fn edge_key(a: &str, b: &str) -> (String, String) {
-    if a < b { (a.to_owned(), b.to_owned()) } else { (b.to_owned(), a.to_owned()) }
+    if a < b {
+        (a.to_owned(), b.to_owned())
+    } else {
+        (b.to_owned(), a.to_owned())
+    }
 }
 
 impl Mesh {
@@ -493,12 +497,21 @@ impl Mesh {
             let faces: Vec<String> = self
                 .faces
                 .iter()
-                .filter(|(k, fc)| !done.contains(k) && fc.vertices.len() == 4 && fc.vertices.contains(&left) && fc.vertices.contains(&right))
+                .filter(|(k, fc)| {
+                    !done.contains(k)
+                        && fc.vertices.len() == 4
+                        && fc.vertices.contains(&left)
+                        && fc.vertices.contains(&right)
+                })
                 .map(|(k, _)| k.clone())
                 .collect();
             for fk in faces {
                 let face = self.face(&fk).cloned().expect("listed above");
-                let s: Vec<String> = self.sorted_vertices(&face).iter().map(|v| v.to_string()).collect();
+                let s: Vec<String> = self
+                    .sorted_vertices(&face)
+                    .iter()
+                    .map(|v| v.to_string())
+                    .collect();
                 let Some(i) = (0..4).find(|i| {
                     let (x, y) = (&s[*i], &s[(*i + 1) % 4]);
                     (*x == left && *y == right) || (*x == right && *y == left)
@@ -506,7 +519,12 @@ impl Mesh {
                     continue;
                 };
                 // Orient so p0 -> p1 is the crossed edge, p3 -> p2 the opposite.
-                let (p0, p1, p2, p3) = (s[i].clone(), s[(i + 1) % 4].clone(), s[(i + 2) % 4].clone(), s[(i + 3) % 4].clone());
+                let (p0, p1, p2, p3) = (
+                    s[i].clone(),
+                    s[(i + 1) % 4].clone(),
+                    s[(i + 2) % 4].clone(),
+                    s[(i + 3) % 4].clone(),
+                );
                 let mut cut = |mesh: &mut Mesh, from: &str, to: &str| -> String {
                     let key = edge_key(from, to);
                     if let Some((_, k)) = cuts.iter().find(|(e, _)| *e == key) {
@@ -514,7 +532,10 @@ impl Mesh {
                     }
                     // `fraction` is measured from the side of the crossed edge's
                     // first vertex, which the walk keeps on the same side.
-                    let pos = mesh.vertex(from).unwrap_or_default().lerp(mesh.vertex(to).unwrap_or_default(), f);
+                    let pos = mesh
+                        .vertex(from)
+                        .unwrap_or_default()
+                        .lerp(mesh.vertex(to).unwrap_or_default(), f);
                     let k = mesh.add_vertex(pos.to_array());
                     cuts.push((key, k.clone()));
                     new_keys.push(k.clone());
@@ -526,7 +547,8 @@ impl Mesh {
                     let (ua, ub) = (face.uv_of(a), face.uv_of(b));
                     [ua[0] + (ub[0] - ua[0]) * f, ua[1] + (ub[1] - ua[1]) * f]
                 };
-                let mut first = MeshFace::new(vec![p0.clone(), m01.clone(), m32.clone(), p3.clone()]);
+                let mut first =
+                    MeshFace::new(vec![p0.clone(), m01.clone(), m32.clone(), p3.clone()]);
                 first.texture = face.texture.clone();
                 first.uv = vec![
                     (p0.clone(), face.uv_of(&p0)),
@@ -534,7 +556,8 @@ impl Mesh {
                     (m32.clone(), uv(&p3, &p2)),
                     (p3.clone(), face.uv_of(&p3)),
                 ];
-                let mut second = MeshFace::new(vec![m01.clone(), p1.clone(), p2.clone(), m32.clone()]);
+                let mut second =
+                    MeshFace::new(vec![m01.clone(), p1.clone(), p2.clone(), m32.clone()]);
                 second.texture = face.texture.clone();
                 second.uv = vec![
                     (m01.clone(), uv(&p0, &p1)),
@@ -562,9 +585,17 @@ impl Mesh {
         let (fk, face) = self
             .faces
             .iter()
-            .find(|(_, f)| f.vertices.len() >= 4 && f.vertices.iter().any(|v| v == a) && f.vertices.iter().any(|v| v == b))
+            .find(|(_, f)| {
+                f.vertices.len() >= 4
+                    && f.vertices.iter().any(|v| v == a)
+                    && f.vertices.iter().any(|v| v == b)
+            })
             .map(|(k, f)| (k.clone(), f.clone()))?;
-        let s: Vec<String> = self.sorted_vertices(&face).iter().map(|v| v.to_string()).collect();
+        let s: Vec<String> = self
+            .sorted_vertices(&face)
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
         let n = s.len();
         let ia = s.iter().position(|v| v == a)?;
         let ib = s.iter().position(|v| v == b)?;
@@ -621,21 +652,47 @@ impl Mesh {
     pub fn icosphere(radius: f64, subdivisions: u32, uv_size: f64) -> Mesh {
         let t = (1.0 + 5f64.sqrt()) / 2.0;
         let mut pts: Vec<DVec3> = [
-            [-1.0, t, 0.0], [1.0, t, 0.0], [-1.0, -t, 0.0], [1.0, -t, 0.0],
-            [0.0, -1.0, t], [0.0, 1.0, t], [0.0, -1.0, -t], [0.0, 1.0, -t],
-            [t, 0.0, -1.0], [t, 0.0, 1.0], [-t, 0.0, -1.0], [-t, 0.0, 1.0],
+            [-1.0, t, 0.0],
+            [1.0, t, 0.0],
+            [-1.0, -t, 0.0],
+            [1.0, -t, 0.0],
+            [0.0, -1.0, t],
+            [0.0, 1.0, t],
+            [0.0, -1.0, -t],
+            [0.0, 1.0, -t],
+            [t, 0.0, -1.0],
+            [t, 0.0, 1.0],
+            [-t, 0.0, -1.0],
+            [-t, 0.0, 1.0],
         ]
         .iter()
         .map(|p| DVec3::from_array(*p).normalize())
         .collect();
         let mut tris: Vec<[usize; 3]> = vec![
-            [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
-            [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-            [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
-            [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+            [0, 11, 5],
+            [0, 5, 1],
+            [0, 1, 7],
+            [0, 7, 10],
+            [0, 10, 11],
+            [1, 5, 9],
+            [5, 11, 4],
+            [11, 10, 2],
+            [10, 7, 6],
+            [7, 1, 8],
+            [3, 9, 4],
+            [3, 4, 2],
+            [3, 2, 6],
+            [3, 6, 8],
+            [3, 8, 9],
+            [4, 9, 5],
+            [2, 4, 11],
+            [6, 2, 10],
+            [8, 6, 7],
+            [9, 8, 1],
         ];
         for _ in 0..subdivisions.min(3) {
-            let mut mids: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+            let mut mids: std::collections::HashMap<(usize, usize), usize> =
+                std::collections::HashMap::new();
             let mut mid = |a: usize, b: usize, pts: &mut Vec<DVec3>| {
                 let key = (a.min(b), a.max(b));
                 *mids.entry(key).or_insert_with(|| {
@@ -663,7 +720,12 @@ impl Mesh {
             [u * uv_size, v * uv_size]
         };
         for [a, b, c] in tris {
-            m.tri_face(&keys[a], &keys[b], &keys[c], [uv_of(pts[a]), uv_of(pts[b]), uv_of(pts[c])]);
+            m.tri_face(
+                &keys[a],
+                &keys[b],
+                &keys[c],
+                [uv_of(pts[a]), uv_of(pts[b]), uv_of(pts[c])],
+            );
         }
         m.name = "sphere".into();
         m
@@ -675,7 +737,8 @@ impl Mesh {
         let mut m = Mesh::default();
         let ring: Vec<String> = (0..sides)
             .map(|i| {
-                let a = i as f64 / sides as f64 * std::f64::consts::TAU + std::f64::consts::FRAC_PI_4;
+                let a =
+                    i as f64 / sides as f64 * std::f64::consts::TAU + std::f64::consts::FRAC_PI_4;
                 m.add_vertex([a.cos() * radius, 0.0, a.sin() * radius])
             })
             .collect();
@@ -684,8 +747,16 @@ impl Mesh {
         let h = uv_size / 2.0;
         for i in 0..sides {
             let j = (i + 1) % sides;
-            let (u0, u1) = (i as f64 / sides as f64 * uv_size, (i + 1) as f64 / sides as f64 * uv_size);
-            m.tri_face(&tip, &ring[j], &ring[i], [[(u0 + u1) / 2.0, 0.0], [u1, uv_size], [u0, uv_size]]);
+            let (u0, u1) = (
+                i as f64 / sides as f64 * uv_size,
+                (i + 1) as f64 / sides as f64 * uv_size,
+            );
+            m.tri_face(
+                &tip,
+                &ring[j],
+                &ring[i],
+                [[(u0 + u1) / 2.0, 0.0], [u1, uv_size], [u0, uv_size]],
+            );
             m.tri_face(&center, &ring[i], &ring[j], [[h, h], [h, h], [h, h]]);
         }
         m.name = "cone".into();
@@ -804,8 +875,15 @@ mod tests {
     #[test]
     fn knife_connects_opposite_corners() {
         let mut m = Mesh::plane(2.0, 16.0);
-        let s: Vec<String> = m.sorted_vertices(&m.faces[0].1).iter().map(|v| v.to_string()).collect();
-        assert!(m.connect_vertices(&s[0], &s[1]).is_none(), "neighbours are already connected");
+        let s: Vec<String> = m
+            .sorted_vertices(&m.faces[0].1)
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+        assert!(
+            m.connect_vertices(&s[0], &s[1]).is_none(),
+            "neighbours are already connected"
+        );
         let (f1, f2) = m.connect_vertices(&s[0], &s[2]).unwrap();
         assert_eq!(m.faces.len(), 2);
         assert_eq!(m.face(&f1).unwrap().vertices.len(), 3);
@@ -827,7 +905,12 @@ mod tests {
         let before = rock.vertices.clone();
         rock.jitter(0.5, 7);
         assert_ne!(before, rock.vertices);
-        assert!(rock.vertices.iter().zip(&before).all(|((_, a), (_, b))| (0..3).all(|i| (a[i] - b[i]).abs() <= 0.5)));
+        assert!(
+            rock.vertices
+                .iter()
+                .zip(&before)
+                .all(|((_, a), (_, b))| (0..3).all(|i| (a[i] - b[i]).abs() <= 0.5))
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 mod anim_panel;
 mod app;
+mod controller_panel;
 mod gizmo;
 mod outliner_panel;
 mod paint;

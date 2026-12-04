@@ -10,6 +10,32 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use crate::app::BlockrustApp;
 
 pub const CHANNELS: [&str; 3] = ["rotation", "position", "scale"];
+pub const EFFECT_CHANNELS: [&str; 3] = ["sound", "particle", "timeline"];
+
+/// A null object (IK helper) element.
+pub fn is_null_object(app: &BlockrustApp, uuid: Uuid) -> bool {
+    matches!(app.project.element(uuid), Some(bb_core::Element::Other(o)) if o.kind == "null_object")
+}
+
+/// Keyframe channels a node can be animated on.
+pub fn node_channels(app: &BlockrustApp, uuid: Uuid) -> &'static [&'static str] {
+    if is_null_object(app, uuid) {
+        &CHANNELS[1..2]
+    } else {
+        &CHANNELS
+    }
+}
+
+/// One lane of the timeline.
+#[derive(Clone)]
+struct Row {
+    /// Animator key: a node UUID or `effects`.
+    key: String,
+    node: Option<Uuid>,
+    channel: &'static str,
+    label: String,
+    first: bool,
+}
 
 fn channel_color(channel: &str) -> Color32 {
     // Blockbench's channel colors.
@@ -17,6 +43,9 @@ fn channel_color(channel: &str) -> Color32 {
         "rotation" => Color32::from_rgb(0xff, 0x55, 0x55),
         "position" => Color32::from_rgb(0x5a, 0xd1, 0x4a),
         "scale" => Color32::from_rgb(0x4b, 0x9b, 0xff),
+        "sound" => Color32::from_rgb(0xff, 0xc8, 0x3c),
+        "particle" => Color32::from_rgb(0xc8, 0x7d, 0xff),
+        "timeline" => Color32::from_rgb(0x3c, 0xdc, 0xd2),
         _ => Color32::GRAY,
     }
 }
@@ -34,6 +63,22 @@ pub struct AnimState {
     scrubbing: bool,
     /// Pose shown this frame (computed once per frame by the viewport).
     pub pose: Option<Pose>,
+    /// The bottom panel shows animation controllers instead of the timeline.
+    pub show_controllers: bool,
+    /// Graph editor instead of keyframe lanes.
+    pub graph: bool,
+    /// Axis shown in the graph editor (0..3).
+    pub graph_axis: usize,
+    graph_drag: Option<GraphDrag>,
+    pub controllers: crate::controller_panel::ControllerUi,
+}
+
+struct GraphDrag {
+    start: Pos2,
+    originals: Vec<(Uuid, f64, f64)>,
+    axis: usize,
+    /// Dragging a bezier handle (keyframe, left side) instead of keyframes.
+    handle: Option<(Uuid, bool)>,
 }
 
 struct KeyframeDrag {
@@ -58,8 +103,14 @@ fn current_index(app: &BlockrustApp) -> Option<usize> {
     app.project.animations.iter().position(|a| a.uuid == id)
 }
 
-/// Pose of the current animation at the current time (for the viewport).
+/// Pose of the current animation at the current time (for the viewport),
+/// or of the animation controller being previewed.
 pub fn current_pose(app: &mut BlockrustApp) -> Option<Pose> {
+    if app.anim.show_controllers
+        && let Some(pose) = crate::controller_panel::preview_pose(app)
+    {
+        return Some(pose);
+    }
     let index = current_index(app)?;
     let time = app.anim.time;
     let anim = app.project.animations[index].clone();
@@ -70,7 +121,7 @@ pub fn current_pose(app: &mut BlockrustApp) -> Option<Pose> {
 /// group of the selected element.
 pub fn selected_bone(app: &BlockrustApp) -> Option<Uuid> {
     let first = *app.selection.first()?;
-    if app.project.group(first).is_some() {
+    if app.project.group(first).is_some() || is_null_object(app, first) {
         Some(first)
     } else {
         app.project.parent_of(first)
@@ -122,9 +173,10 @@ pub fn add_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str) {
     let Some(index) = current_index(app) else {
         return app.set_status("Create an animation first");
     };
-    let Some(group) = app.project.group(bone).cloned() else {
+    let Some(name) = app.project.node_name(bone).map(str::to_owned) else {
         return;
     };
+    let null = is_null_object(app, bone);
     let anim = app.project.animations[index].clone();
     let time = anim.snap_time(app.anim.time);
     let value = app
@@ -144,7 +196,10 @@ pub fn add_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str) {
     let mut new_id = None;
     edit_animations(app, "Add Keyframe", |app| {
         let a = &mut app.project.animations[index];
-        let animator = a.animator_mut(bone, &group.name);
+        let animator = a.animator_mut(bone, &name);
+        if null {
+            animator.kind = "null_object".into();
+        }
         animator
             .keyframes
             .retain(|k| !(k.channel == channel && (k.time - time).abs() < 1e-6));
@@ -153,6 +208,27 @@ pub fn add_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str) {
         animator.keyframes.push(kf);
     });
     app.anim.selected_keyframes = new_id.into_iter().collect();
+}
+
+/// Adds a sound, particle or timeline keyframe at the current time.
+pub fn add_effect_keyframe(app: &mut BlockrustApp, channel: &str) {
+    let Some(index) = current_index(app) else {
+        return app.set_status("Create an animation first");
+    };
+    let time = app.project.animations[index].snap_time(app.anim.time);
+    let point = match channel {
+        "timeline" => bb_core::DataPoint::effect(&[("script", "")]),
+        _ => bb_core::DataPoint::effect(&[("effect", "")]),
+    };
+    let kf = Keyframe::effect(channel, time, point);
+    let id = kf.uuid;
+    edit_animations(app, "Add Keyframe", |app| {
+        app.project.animations[index]
+            .effects_mut()
+            .keyframes
+            .push(kf)
+    });
+    app.anim.selected_keyframes = vec![id];
 }
 
 pub fn delete_selected_keyframes(app: &mut BlockrustApp) {
@@ -213,30 +289,91 @@ pub fn tick(app: &mut BlockrustApp, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-/// Bones shown in the timeline: animated ones in outliner order, plus the
-/// selected bone.
-fn timeline_bones(app: &BlockrustApp, anim: &Animation) -> Vec<Uuid> {
+/// Lanes shown in the timeline: effects (when used or the animation has
+/// none yet hidden), then animated bones and null objects in outliner
+/// order, plus the selected one.
+fn timeline_rows(app: &BlockrustApp, anim: &Animation, show_effects: bool) -> Vec<Row> {
     let selected = selected_bone(app);
-    let mut out = Vec::new();
+    let mut rows = Vec::new();
+    if show_effects || anim.effects().is_some_and(|e| !e.keyframes.is_empty()) {
+        for (i, channel) in EFFECT_CHANNELS.iter().enumerate() {
+            rows.push(Row {
+                key: "effects".into(),
+                node: None,
+                channel,
+                label: if i == 0 {
+                    format!("Effects  {channel}")
+                } else {
+                    (*channel).into()
+                },
+                first: i == 0,
+            });
+        }
+    }
+    let mut nodes = Vec::new();
     bb_core::outliner::visit(&app.project.outliner, &mut |n, _| {
         let u = n.uuid();
-        if app.project.group(u).is_some()
+        let animatable = app.project.group(u).is_some() || is_null_object(app, u);
+        if animatable
             && (anim.animator(u).is_some_and(|a| !a.keyframes.is_empty()) || Some(u) == selected)
         {
-            out.push(u);
+            nodes.push(u);
         }
     });
-    out
+    for u in nodes {
+        let name = app.project.node_name(u).unwrap_or_default().to_owned();
+        for (i, channel) in node_channels(app, u).iter().enumerate() {
+            rows.push(Row {
+                key: u.to_string(),
+                node: Some(u),
+                channel,
+                label: if i == 0 {
+                    format!("{name}  {channel}")
+                } else {
+                    (*channel).into()
+                },
+                first: i == 0,
+            });
+        }
+    }
+    rows
 }
 
 pub fn timeline(app: &mut BlockrustApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut app.anim.show_controllers, false, "Timeline");
+        ui.selectable_value(&mut app.anim.show_controllers, true, "Controllers");
+        if !app.anim.show_controllers {
+            ui.separator();
+            ui.toggle_value(&mut app.anim.graph, "Graph")
+                .on_hover_text("Graph editor: keyframe values as curves");
+            if app.anim.graph {
+                for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
+                    ui.selectable_value(&mut app.anim.graph_axis, i, axis);
+                }
+            }
+            ui.toggle_value(&mut app.anim.controllers.show_effects, "Effects")
+                .on_hover_text("Show the sound, particle and timeline script lanes");
+        }
+    });
+    ui.separator();
+    if app.anim.show_controllers {
+        crate::controller_panel::show(app, ui);
+        return;
+    }
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(230.0);
             controls(app, ui);
         });
         ui.separator();
-        ui.vertical(|ui| keyframe_lanes(app, ui));
+        ui.vertical(|ui| {
+            if app.anim.graph {
+                graph_view(app, ui);
+            } else {
+                keyframe_lanes(app, ui);
+            }
+        });
     });
 }
 
@@ -344,12 +481,11 @@ fn keyframe_lanes(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         return;
     };
     let anim = app.project.animations[index].clone();
-    let bones = timeline_bones(app, &anim);
+    let rows = timeline_rows(app, &anim, app.anim.controllers.show_effects);
     let label_w = 140.0;
     let lane_h = 18.0;
     let ruler_h = 22.0;
-    let rows = bones.len() * CHANNELS.len();
-    let height = (ruler_h + rows as f32 * lane_h + 8.0).max(ui.available_height());
+    let height = (ruler_h + rows.len() as f32 * lane_h + 8.0).max(ui.available_height());
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), height),
         Sense::click_and_drag(),
@@ -427,78 +563,78 @@ fn keyframe_lanes(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         pointer
     };
     let mut hovered_kf: Option<Uuid> = None;
-    let mut hovered_lane: Option<(Uuid, &str)> = None;
+    let mut hovered_lane: Option<Row> = None;
     let mut y = ruler.bottom();
-    for bone in &bones {
-        let name = app
-            .project
-            .group(*bone)
-            .map(|g| g.name.clone())
-            .unwrap_or_default();
-        for (ci, channel) in CHANNELS.iter().enumerate() {
-            let lane = Rect::from_min_max(
-                Pos2::new(rect.left(), y),
-                Pos2::new(rect.right(), y + lane_h),
+    for row in &rows {
+        let channel = row.channel;
+        let lane = Rect::from_min_max(
+            Pos2::new(rect.left(), y),
+            Pos2::new(rect.right(), y + lane_h),
+        );
+        if row.first {
+            painter.line_segment(
+                [lane.left_top(), lane.right_top()],
+                Stroke::new(1.0, Color32::from_gray(55)),
             );
-            if ci == 0 {
-                painter.line_segment(
-                    [lane.left_top(), lane.right_top()],
-                    Stroke::new(1.0, Color32::from_gray(55)),
-                );
-            }
-            let label = if ci == 0 {
-                format!("{name}  {channel}")
+        }
+        painter.text(
+            Pos2::new(
+                rect.left() + 8.0 + if row.first { 0.0 } else { 12.0 },
+                lane.center().y,
+            ),
+            egui::Align2::LEFT_CENTER,
+            &row.label,
+            egui::FontId::proportional(11.5),
+            if row.first {
+                Color32::from_gray(220)
             } else {
-                (*channel).to_string()
-            };
-            painter.text(
-                Pos2::new(
-                    rect.left() + 8.0 + if ci == 0 { 0.0 } else { 12.0 },
-                    lane.center().y,
-                ),
-                egui::Align2::LEFT_CENTER,
-                label,
-                egui::FontId::proportional(11.5),
-                if ci == 0 {
-                    Color32::from_gray(220)
+                channel_color(channel).gamma_multiply(0.9)
+            },
+        );
+        if press.is_some_and(|p| lane.contains(p) && p.x > area.left()) {
+            hovered_lane = Some(row.clone());
+        }
+        if let Some((_, animator)) = anim.animators.iter().find(|(k, _)| *k == row.key) {
+            for kf in animator.channel(channel) {
+                let c = Pos2::new(x_of(kf.time), lane.center().y);
+                let selected = app.anim.selected_keyframes.contains(&kf.uuid);
+                let r = 5.0;
+                let pts = vec![
+                    c + Vec2::new(0.0, -r),
+                    c + Vec2::new(r, 0.0),
+                    c + Vec2::new(0.0, r),
+                    c + Vec2::new(-r, 0.0),
+                ];
+                let fill = if kf.interpolation == Interpolation::Step {
+                    Color32::from_gray(30)
                 } else {
-                    channel_color(channel).gamma_multiply(0.9)
-                },
-            );
-            if press.is_some_and(|p| lane.contains(p) && p.x > area.left()) {
-                hovered_lane = Some((*bone, channel));
-            }
-            if let Some(animator) = anim.animator(*bone) {
-                for kf in animator.channel(channel) {
-                    let c = Pos2::new(x_of(kf.time), lane.center().y);
-                    let selected = app.anim.selected_keyframes.contains(&kf.uuid);
-                    let r = 5.0;
-                    let pts = vec![
-                        c + Vec2::new(0.0, -r),
-                        c + Vec2::new(r, 0.0),
-                        c + Vec2::new(0.0, r),
-                        c + Vec2::new(-r, 0.0),
-                    ];
-                    let fill = if kf.interpolation == Interpolation::Step {
-                        Color32::from_gray(30)
-                    } else {
-                        channel_color(channel)
-                    };
-                    let stroke = if selected {
-                        Stroke::new(2.0, Color32::WHITE)
-                    } else {
-                        Stroke::new(1.0, channel_color(channel))
-                    };
+                    channel_color(channel)
+                };
+                let stroke = if selected {
+                    Stroke::new(2.0, Color32::WHITE)
+                } else {
+                    Stroke::new(1.0, channel_color(channel))
+                };
+                if row.node.is_none() {
+                    // Effects are drawn as squares, like Blockbench.
+                    painter.rect(
+                        Rect::from_center_size(c, Vec2::splat(r * 1.6)),
+                        1.0,
+                        fill,
+                        stroke,
+                        egui::StrokeKind::Middle,
+                    );
+                } else {
                     painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
-                    if press.is_some_and(|p| p.distance(c) < 7.0) {
-                        hovered_kf = Some(kf.uuid);
-                    }
+                }
+                if press.is_some_and(|p| p.distance(c) < 7.0) {
+                    hovered_kf = Some(kf.uuid);
                 }
             }
-            y += lane_h;
         }
+        y += lane_h;
     }
-    if bones.is_empty() {
+    if rows.is_empty() {
         painter.text(
             area.center(),
             egui::Align2::CENTER_CENTER,
@@ -555,10 +691,13 @@ fn keyframe_lanes(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     }
     if response.double_clicked()
         && hovered_kf.is_none()
-        && let Some((bone, channel)) = hovered_lane
+        && let Some(row) = hovered_lane
     {
         app.anim.time = anim.snap_time(t_of(press.unwrap_or_default().x));
-        add_keyframe(app, bone, channel);
+        match row.node {
+            Some(node) => add_keyframe(app, node, row.channel),
+            None => add_effect_keyframe(app, row.channel),
+        }
     }
     if app.anim.scrubbing {
         if let Some(p) = pointer.or(press) {
@@ -604,14 +743,14 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     ui.heading("Keyframe");
     ui.separator();
     if let Some(bone) = selected_bone(app) {
-        let name = app
-            .project
-            .group(bone)
-            .map(|g| g.name.clone())
-            .unwrap_or_default();
-        ui.label(format!("Bone: {name}"));
+        let name = app.project.node_name(bone).unwrap_or_default().to_owned();
+        let null = is_null_object(app, bone);
+        ui.label(format!(
+            "{}: {name}",
+            if null { "Null object" } else { "Bone" }
+        ));
         ui.horizontal(|ui| {
-            for channel in CHANNELS {
+            for &channel in node_channels(app, bone) {
                 let label = format!("+ {}", channel[..1].to_uppercase());
                 if ui
                     .add(egui::Button::new(
@@ -624,9 +763,27 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 }
             }
         });
+        if null {
+            crate::properties_panel::null_object_settings(app, ui, bone);
+        }
     } else {
         ui.weak("Select a bone (group) to add keyframes.");
     }
+    ui.horizontal(|ui| {
+        ui.label("Effects:");
+        for channel in EFFECT_CHANNELS {
+            if ui
+                .add(egui::Button::new(
+                    egui::RichText::new(format!("+ {channel}")).color(channel_color(channel)),
+                ))
+                .on_hover_text(format!("Add a {channel} keyframe at the current time"))
+                .clicked()
+            {
+                app.anim.controllers.show_effects = true;
+                add_effect_keyframe(app, channel);
+            }
+        }
+    });
     ui.add_space(8.0);
 
     let Some(index) = current_index(app) else {
@@ -670,6 +827,36 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                     .suffix(" s"),
             );
             ui.end_row();
+            if !kf.is_transform() {
+                let fields: &[(&str, &str)] = match kf.channel.as_str() {
+                    "sound" => &[("effect", "Sound"), ("file", "File")],
+                    "particle" => &[
+                        ("effect", "Particle"),
+                        ("locator", "Locator"),
+                        ("script", "Script"),
+                        ("file", "File"),
+                    ],
+                    _ => &[("script", "Script")],
+                };
+                if let Some(point) = kf.data_points.first_mut() {
+                    for (key, label) in fields {
+                        ui.label(*label);
+                        let mut v = point.field(key).to_owned();
+                        let edit = if *key == "script" {
+                            egui::TextEdit::multiline(&mut v)
+                                .desired_rows(3)
+                                .code_editor()
+                        } else {
+                            egui::TextEdit::singleline(&mut v)
+                        };
+                        if ui.add(edit.desired_width(160.0)).changed() {
+                            point.set_field(key, &v);
+                        }
+                        ui.end_row();
+                    }
+                }
+                return;
+            }
             for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
                 ui.label(axis);
                 if let Some(point) = kf.data_points.first_mut() {
@@ -711,6 +898,9 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
 /// start of the drag.
 pub fn begin_gizmo_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str) -> Option<[f64; 3]> {
     let index = current_index(app)?;
+    if !node_channels(app, bone).contains(&channel) {
+        return None;
+    }
     let anim = app.project.animations[index].clone();
     let time = anim.snap_time(app.anim.time);
     let start = app
@@ -733,12 +923,16 @@ pub fn set_gizmo_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str, val
     let Some(index) = current_index(app) else {
         return;
     };
-    let Some(name) = app.project.group(bone).map(|g| g.name.clone()) else {
+    let Some(name) = app.project.node_name(bone).map(str::to_owned) else {
         return;
     };
+    let null = is_null_object(app, bone);
     let a = &mut app.project.animations[index];
     let time = a.snap_time(app.anim.time);
     let animator = a.animator_mut(bone, &name);
+    if null {
+        animator.kind = "null_object".into();
+    }
     match animator
         .keyframes
         .iter_mut()
@@ -752,4 +946,292 @@ pub fn set_gizmo_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str, val
         None => animator.keyframes.push(Keyframe::new(channel, time, value)),
     }
     app.changed();
+}
+
+/// Handle of a bezier keyframe in the graph editor.
+#[derive(Clone, Copy, PartialEq)]
+enum GraphHit {
+    Keyframe(Uuid),
+    Handle(Uuid, bool),
+}
+
+/// Graph editor (Blockbench's `graph_editor`): the selected node's channels
+/// as value curves over time on one axis. Drag keyframes to change time and
+/// value, and bezier handles to shape the curve.
+fn graph_view(app: &mut BlockrustApp, ui: &mut egui::Ui) {
+    let Some(index) = current_index(app) else {
+        ui.weak("Select or create an animation.");
+        return;
+    };
+    let anim = app.project.animations[index].clone();
+    let selected_node = app
+        .anim
+        .selected_keyframes
+        .first()
+        .and_then(|id| {
+            anim.animators
+                .iter()
+                .find(|(_, a)| a.keyframes.iter().any(|k| k.uuid == *id))
+                .and_then(|(k, _)| k.parse::<Uuid>().ok())
+        })
+        .or_else(|| selected_bone(app));
+    let Some(node) = selected_node else {
+        ui.weak("Select a bone or a keyframe to see its curves.");
+        return;
+    };
+    let axis = app.anim.graph_axis.min(2);
+    let channels = node_channels(app, node);
+    let keyframes: Vec<Keyframe> = anim
+        .animator(node)
+        .map(|a| {
+            a.keyframes
+                .iter()
+                .filter(|k| k.is_transform())
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), ui.available_height().max(140.0)),
+        Sense::click_and_drag(),
+    );
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, Color32::from_rgb(0x1a, 0x1d, 0x22));
+    let length = anim.length.max(anim.max_keyframe_time()).max(0.5);
+    if app.anim.zoom <= 0.0 {
+        app.anim.zoom = 1.0;
+    }
+    let area = rect.shrink2(Vec2::new(10.0, 14.0));
+    let px_per_s = area.width() / length as f32 * app.anim.zoom;
+    let x_of = |t: f64| area.left() + t as f32 * px_per_s;
+    let t_of = |x: f32| ((x - area.left()) / px_per_s).max(0.0) as f64;
+
+    // Sample the curves to find the value range.
+    let steps = (area.width() / 3.0).max(10.0) as usize;
+    let mut curves: Vec<(&str, Vec<(f64, f64)>)> = Vec::new();
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for &channel in channels {
+        let refs: Vec<&Keyframe> = keyframes.iter().filter(|k| k.channel == channel).collect();
+        if refs.is_empty() {
+            continue;
+        }
+        let mut pts = Vec::with_capacity(steps + 1);
+        for i in 0..=steps {
+            let t = length * i as f64 / steps as f64 / f64::from(app.anim.zoom);
+            if let Some(v) = app.anim.sampler.channel(&refs, t) {
+                lo = lo.min(v[axis]);
+                hi = hi.max(v[axis]);
+                pts.push((t, v[axis]));
+            }
+        }
+        for k in &refs {
+            let v = app.anim.sampler.calc(k, axis, 0, k.time);
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        curves.push((channel, pts));
+    }
+    if curves.is_empty() {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "No keyframes on this node yet",
+            egui::FontId::proportional(12.0),
+            Color32::from_gray(140),
+        );
+        return;
+    }
+    if hi - lo < 1.0 {
+        let mid = (hi + lo) / 2.0;
+        lo = mid - 1.0;
+        hi = mid + 1.0;
+    }
+    let pad = (hi - lo) * 0.12;
+    let (lo, hi) = (lo - pad, hi + pad);
+    let y_of = |v: f64| area.bottom() - ((v - lo) / (hi - lo)) as f32 * area.height();
+    let v_per_px = (hi - lo) / f64::from(area.height());
+
+    // Grid: zero line and value labels.
+    for i in 0..=4 {
+        let v = lo + (hi - lo) * f64::from(i) / 4.0;
+        let y = y_of(v);
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            Stroke::new(1.0, Color32::from_gray(38)),
+        );
+        painter.text(
+            Pos2::new(rect.left() + 2.0, y - 1.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{v:.1}"),
+            egui::FontId::proportional(10.0),
+            Color32::from_gray(110),
+        );
+    }
+    if lo < 0.0 && hi > 0.0 {
+        let y = y_of(0.0);
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            Stroke::new(1.0, Color32::from_gray(70)),
+        );
+    }
+    for (channel, pts) in &curves {
+        let line: Vec<Pos2> = pts
+            .iter()
+            .map(|(t, v)| Pos2::new(x_of(*t), y_of(*v)))
+            .collect();
+        painter.add(egui::Shape::line(
+            line,
+            Stroke::new(1.6, channel_color(channel)),
+        ));
+    }
+
+    // Keyframes and bezier handles.
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let press = if response.drag_started() {
+        ui.input(|i| i.pointer.press_origin())
+    } else {
+        pointer
+    };
+    let mut hit: Option<GraphHit> = None;
+    for k in &keyframes {
+        if !channels.contains(&k.channel.as_str()) {
+            continue;
+        }
+        let v = app.anim.sampler.calc(k, axis, 0, k.time);
+        let c = Pos2::new(x_of(k.time), y_of(v));
+        let selected = app.anim.selected_keyframes.contains(&k.uuid);
+        if selected && k.interpolation == Interpolation::Bezier {
+            for left in [true, false] {
+                let side = if left { "left" } else { "right" };
+                let ht = k.bezier_handle(&format!("bezier_{side}_time"))[axis];
+                let hv = k.bezier_handle(&format!("bezier_{side}_value"))[axis];
+                let h = Pos2::new(x_of(k.time + ht), y_of(v + hv));
+                painter.line_segment([c, h], Stroke::new(1.0, Color32::from_gray(160)));
+                painter.circle_filled(h, 3.5, Color32::from_gray(220));
+                if press.is_some_and(|p| p.distance(h) < 6.0) {
+                    hit = Some(GraphHit::Handle(k.uuid, left));
+                }
+            }
+        }
+        painter.circle(
+            c,
+            if selected { 5.0 } else { 4.0 },
+            channel_color(&k.channel),
+            Stroke::new(if selected { 2.0 } else { 1.0 }, Color32::WHITE),
+        );
+        if hit.is_none() && press.is_some_and(|p| p.distance(c) < 7.0) {
+            hit = Some(GraphHit::Keyframe(k.uuid));
+        }
+    }
+    let px = x_of(app.anim.time);
+    painter.line_segment(
+        [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
+        Stroke::new(1.5, Color32::from_rgb(0x3e, 0x90, 0xff)),
+    );
+
+    // --- interaction ---
+    if response.clicked() || response.drag_started() {
+        let p = press.unwrap_or_default();
+        match hit {
+            Some(GraphHit::Keyframe(id)) => {
+                if !app.anim.selected_keyframes.contains(&id) {
+                    app.anim.selected_keyframes = vec![id];
+                }
+            }
+            Some(GraphHit::Handle(..)) => {}
+            None => {
+                app.anim.selected_keyframes.clear();
+                app.anim.time = anim.snap_time(t_of(p.x));
+                app.anim.playing = false;
+                app.changed();
+            }
+        }
+        if response.drag_started() && hit.is_some() {
+            let ids: Vec<Uuid> = match hit {
+                Some(GraphHit::Handle(id, _)) => vec![id],
+                _ => app.anim.selected_keyframes.clone(),
+            };
+            let originals = keyframes
+                .iter()
+                .filter(|k| ids.contains(&k.uuid))
+                .map(|k| (k.uuid, k.time, app.anim.sampler.calc(k, axis, 0, k.time)))
+                .collect();
+            app.history
+                .begin(&app.project, Aspects::default().with_animations());
+            app.anim.graph_drag = Some(GraphDrag {
+                start: p,
+                originals,
+                axis,
+                handle: match hit {
+                    Some(GraphHit::Handle(id, left)) => Some((id, left)),
+                    _ => None,
+                },
+            });
+            app.edit_label = match hit {
+                Some(GraphHit::Handle(..)) => "Edit Bezier Handle".into(),
+                _ => "Move Keyframes".into(),
+            };
+        }
+    }
+    if let Some(drag) = &app.anim.graph_drag {
+        if let Some(p) = pointer {
+            let dt = f64::from((p.x - drag.start.x) / px_per_s);
+            let dv = -f64::from(p.y - drag.start.y) * v_per_px;
+            let axis = drag.axis;
+            let originals = drag.originals.clone();
+            let handle = drag.handle;
+            let a = &mut app.project.animations[index];
+            let snapping = a.snapping.max(1.0);
+            for (_, an) in &mut a.animators {
+                for k in &mut an.keyframes {
+                    let Some((_, t0, v0)) = originals.iter().find(|(u, ..)| *u == k.uuid) else {
+                        continue;
+                    };
+                    if let Some((_, left)) = handle.filter(|(u, _)| *u == k.uuid) {
+                        let p_time = x_to_time(p.x, area.left(), px_per_s) - k.time;
+                        let p_value = (lo + f64::from(area.bottom() - p.y) * v_per_px) - v0;
+                        let side = if left { "left" } else { "right" };
+                        let mut ht = k.bezier_handle(&format!("bezier_{side}_time"));
+                        let mut hv = k.bezier_handle(&format!("bezier_{side}_value"));
+                        ht[axis] = if left {
+                            p_time.min(0.0)
+                        } else {
+                            p_time.max(0.0)
+                        };
+                        hv[axis] = p_value;
+                        k.extra
+                            .insert(format!("bezier_{side}_time"), serde_json::json!(ht));
+                        k.extra
+                            .insert(format!("bezier_{side}_value"), serde_json::json!(hv));
+                        continue;
+                    }
+                    if handle.is_some() {
+                        continue;
+                    }
+                    k.time = (((t0 + dt) * snapping).round() / snapping).max(0.0);
+                    if let Some(point) = k.data_points.first_mut() {
+                        // Molang expressions keep their text; numbers move.
+                        if point.values[axis].trim().is_empty()
+                            || point.values[axis].trim().parse::<f64>().is_ok()
+                        {
+                            point.values[axis] = bb_core::animation::format_number(
+                                ((v0 + dv) * 100.0).round() / 100.0,
+                            );
+                        }
+                    }
+                }
+            }
+            app.changed();
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            app.anim.graph_drag = None;
+            let label = std::mem::take(&mut app.edit_label);
+            app.history.finish(&app.project, label, &Aspects::default());
+        }
+    }
+}
+
+fn x_to_time(x: f32, left: f32, px_per_s: f32) -> f64 {
+    f64::from((x - left) / px_per_s)
 }

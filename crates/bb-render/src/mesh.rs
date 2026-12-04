@@ -485,8 +485,14 @@ fn add_mesh(
         // Selected edges on top, thick enough to see: drawn twice slightly apart.
         if let Some(e) = editing {
             for (a, b) in &e.selected_edges {
-                scene.overlay_lines.push(LineVertex { position: world(a).into(), color: FACE_SELECTION_COLOR });
-                scene.overlay_lines.push(LineVertex { position: world(b).into(), color: FACE_SELECTION_COLOR });
+                scene.overlay_lines.push(LineVertex {
+                    position: world(a).into(),
+                    color: FACE_SELECTION_COLOR,
+                });
+                scene.overlay_lines.push(LineVertex {
+                    position: world(b).into(),
+                    color: FACE_SELECTION_COLOR,
+                });
             }
         }
     }

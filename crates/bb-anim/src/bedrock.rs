@@ -224,7 +224,10 @@ pub fn compile_animation(project: &Project, animation: &Animation) -> Value {
 
 /// `compileBedrockKeyframe` for effect channels.
 fn compile_effect_keyframe(kf: &Keyframe) -> Option<Value> {
-    let blank = |s: &str| s.chars().all(|c| matches!(c, '\n' | ' ' | '\t' | ';' | '.'));
+    let blank = |s: &str| {
+        s.chars()
+            .all(|c| matches!(c, '\n' | ' ' | '\t' | ';' | '.'))
+    };
     let mut list: Vec<Value> = Vec::new();
     if kf.channel == "timeline" {
         for dp in &kf.data_points {
@@ -519,10 +522,11 @@ pub fn parse(project: &Project, text: &str) -> Result<Vec<Animation>, String> {
                 Value::String(s) => s.clone(),
                 _ => continue,
             };
-            animation
-                .effects_mut()
-                .keyframes
-                .push(Keyframe::effect("timeline", time, DataPoint::effect(&[("script", &script)])));
+            animation.effects_mut().keyframes.push(Keyframe::effect(
+                "timeline",
+                time,
+                DataPoint::effect(&[("script", &script)]),
+            ));
         }
         // `calculateSnappingFromKeyframes`: the lowest common frame rate.
         let times: Vec<f64> = animation
@@ -551,6 +555,137 @@ pub fn compile(project: &Project) -> String {
     }
     let root = json!({"format_version": "1.8.0", "animations": animations});
     serde_json::to_string_pretty(&root).expect("JSON values always serialise")
+}
+
+/// Reads a Bedrock `.animation_controllers.json` document. State
+/// animations are linked to the project's animations whose name equals
+/// the key or ends with `.key`.
+pub fn parse_controllers(
+    project: &Project,
+    text: &str,
+) -> Result<Vec<bb_core::controller::AnimationController>, String> {
+    use bb_core::controller::{
+        AnimationController, State, StateAnimation, StateEffect, Transition,
+    };
+    let root: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let Some(map) = root.get("animation_controllers").and_then(Value::as_object) else {
+        return Err("no \"animation_controllers\" object in the file".into());
+    };
+    let lines = |v: Option<&Value>| -> String {
+        match v {
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Some(Value::String(s)) => s.clone(),
+            _ => String::new(),
+        }
+    };
+    let effects = |v: Option<&Value>| -> Vec<StateEffect> {
+        v.map(as_list)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(Value::as_object)
+            .map(|o| StateEffect {
+                effect: o.get("effect").and_then(Value::as_str).unwrap_or("").into(),
+                locator: o
+                    .get("locator")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .into(),
+                pre_effect_script: o
+                    .get("pre_effect_script")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .into(),
+                bind_to_actor: o
+                    .get("bind_to_actor")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (name, c) in map {
+        let mut controller = AnimationController::new(name);
+        controller.states.clear();
+        let mut pending_transitions: Vec<(usize, String, String)> = Vec::new();
+        if let Some(states) = c.get("states").and_then(Value::as_object) {
+            for (state_name, st) in states {
+                let mut state = State::new(state_name);
+                for a in st.get("animations").map(as_list).unwrap_or_default() {
+                    let (key, blend) = match a {
+                        Value::String(k) => (k.clone(), String::new()),
+                        Value::Object(o) => match o.iter().next() {
+                            Some((k, v)) => (k.clone(), molang_string(v)),
+                            None => continue,
+                        },
+                        _ => continue,
+                    };
+                    let suffix = format!(".{key}");
+                    let animation = project
+                        .animations
+                        .iter()
+                        .find(|x| x.name == key || x.name.ends_with(&suffix))
+                        .map(|x| x.uuid.to_string())
+                        .unwrap_or_default();
+                    state.animations.push(StateAnimation {
+                        uuid: bb_core::new_uuid(),
+                        key,
+                        animation,
+                        blend_value: blend,
+                    });
+                }
+                for t in st.get("transitions").map(as_list).unwrap_or_default() {
+                    if let Some(o) = t.as_object() {
+                        for (target, cond) in o {
+                            pending_transitions.push((
+                                controller.states.len(),
+                                target.clone(),
+                                molang_string(cond),
+                            ));
+                        }
+                    }
+                }
+                state.on_entry = lines(st.get("on_entry"));
+                state.on_exit = lines(st.get("on_exit"));
+                state.particles = effects(st.get("particle_effects"));
+                state.sounds = effects(st.get("sound_effects"));
+                state.blend_transition = match st.get("blend_transition") {
+                    Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+                    Some(Value::Object(curve)) => curve
+                        .keys()
+                        .filter_map(|k| k.parse::<f64>().ok())
+                        .fold(0.0, f64::max),
+                    _ => 0.0,
+                };
+                state.blend_via_shortest_path = st
+                    .get("blend_via_shortest_path")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                controller.states.push(state);
+            }
+        }
+        for (from, target, condition) in pending_transitions {
+            let Some(to) = controller.states.iter().find(|s| s.name == target) else {
+                continue;
+            };
+            let target = to.uuid.to_string();
+            controller.states[from].transitions.push(Transition {
+                uuid: bb_core::new_uuid(),
+                target,
+                condition,
+            });
+        }
+        if let Some(initial) = c.get("initial_state").and_then(Value::as_str)
+            && let Some(st) = controller.states.iter().find(|s| s.name == initial)
+        {
+            controller.initial_state = st.uuid.to_string();
+        }
+        out.push(controller);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -649,7 +784,10 @@ mod tests {
         assert_eq!(b.length, 1.0);
         let arm = b.animator(g).expect("matched by name");
         let rot: Vec<&Keyframe> = arm.channel("rotation").collect();
-        assert_eq!(rot[0].data_points[0].values, ["10", "20", "30"].map(String::from));
+        assert_eq!(
+            rot[0].data_points[0].values,
+            ["10", "20", "30"].map(String::from)
+        );
         assert_eq!(rot[1].interpolation, Interpolation::CatmullRom);
         let pos: Vec<&Keyframe> = arm.channel("position").collect();
         assert_eq!(pos[0].interpolation, Interpolation::Step);
@@ -659,7 +797,43 @@ mod tests {
         assert_eq!(s.channel(&refs, 0.5).unwrap()[0], 1.0);
         let fx = b.effects().unwrap();
         assert_eq!(fx.keyframes.len(), 2);
-        assert!(fx.keyframes.iter().any(|k| k.data_points[0].field("effect") == "step"));
+        assert!(
+            fx.keyframes
+                .iter()
+                .any(|k| k.data_points[0].field("effect") == "step")
+        );
+    }
+
+    #[test]
+    fn controllers_round_trip() {
+        use bb_core::controller;
+        let text = r#"{"format_version":"1.19.0","animation_controllers":{
+            "controller.animation.fox.move":{"initial_state":"idle","states":{
+              "idle":{"animations":["idle"],"transitions":[{"walk":"q.is_moving"}]},
+              "walk":{"animations":[{"walk":"q.modified_move_speed"}],
+                      "transitions":[{"idle":"!q.is_moving"}],"on_entry":["v.a = 1;"],
+                      "blend_transition":0.25}}}}}"#;
+        let mut p = Project::new("bedrock");
+        p.animations.push(Animation {
+            name: "animation.fox.walk".into(),
+            ..Default::default()
+        });
+        let list = parse_controllers(&p, text).unwrap();
+        assert_eq!(list.len(), 1);
+        let c = &list[0];
+        assert_eq!(c.initial().unwrap().name, "idle");
+        let walk = &c.states[1];
+        assert_eq!(
+            walk.animations[0].animation,
+            p.animations[0].uuid.to_string()
+        );
+        assert_eq!(walk.blend_transition, 0.25);
+        let again: Value = serde_json::from_str(&controller::compile(&list)).unwrap();
+        let src: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            again["animation_controllers"]["controller.animation.fox.move"],
+            src["animation_controllers"]["controller.animation.fox.move"]
+        );
     }
 
     #[test]

@@ -127,7 +127,10 @@ fn effects(v: Option<Value>) -> Vec<StateEffect> {
                 effect: s(&mut o, "effect"),
                 locator: s(&mut o, "locator"),
                 pre_effect_script: s(&mut o, "pre_effect_script"),
-                bind_to_actor: o.get("bind_to_actor").and_then(Value::as_bool).unwrap_or(true),
+                bind_to_actor: o
+                    .get("bind_to_actor")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
             }),
             _ => None,
         })
@@ -476,7 +479,10 @@ mod tests {
             ctrl["states"]["walking"]["animations"],
             json!([{"walk": "q.modified_move_speed"}])
         );
-        assert_eq!(ctrl["states"]["walking"]["on_entry"], json!(["v.walking = 1;"]));
+        assert_eq!(
+            ctrl["states"]["walking"]["on_entry"],
+            json!(["v.walking = 1;"])
+        );
         assert_eq!(ctrl["states"]["walking"]["blend_transition"], json!(0.2));
     }
 }

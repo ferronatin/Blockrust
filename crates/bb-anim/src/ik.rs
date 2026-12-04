@@ -73,10 +73,7 @@ pub fn fabrik(bones: &mut [Vec3], target: Vec3, pole: Option<Vec3>) {
         if current.length_squared() > 1e-4 && wanted.length_squared() > 1e-4 {
             // Rotate about the root-tip line itself (a plain arc between
             // opposite directions would pick an arbitrary axis).
-            let angle = current
-                .cross(wanted)
-                .dot(line)
-                .atan2(current.dot(wanted));
+            let angle = current.cross(wanted).dot(line).atan2(current.dot(wanted));
             let q = Quat::from_axis_angle(line, angle);
             for b in bones.iter_mut().take(n - 1).skip(1) {
                 *b = root + q * (*b - root);
@@ -212,7 +209,9 @@ pub fn apply(
         .elements
         .iter()
         .filter_map(|e| match e {
-            Element::Other(o) if o.kind == "null_object" && !o.str_field("ik_target").is_empty() => {
+            Element::Other(o)
+                if o.kind == "null_object" && !o.str_field("ik_target").is_empty() =>
+            {
                 Some(o)
             }
             _ => None,
@@ -234,10 +233,23 @@ pub fn apply(
     }
 }
 
-fn solve(project: &Project, null: &OtherElement, nodes: &[Node], offset: [f64; 3], pose: &mut Pose) {
+fn solve(
+    project: &Project,
+    null: &OtherElement,
+    nodes: &[Node],
+    offset: [f64; 3],
+    pose: &mut Pose,
+) {
     let mut cache = TransformCache::with_pose(project, Some(pose));
     let rest = null.position();
-    let target = cache.point(null.uuid, [rest[0] + offset[0], rest[1] + offset[1], rest[2] + offset[2]]);
+    let target = cache.point(
+        null.uuid,
+        [
+            rest[0] + offset[0],
+            rest[1] + offset[1],
+            rest[2] + offset[2],
+        ],
+    );
     let pole = resolve(project, null.str_field("ik_pole"))
         .and_then(|n| node_position(project, &cache, n))
         .map(|p| p + Vec3::new(0.0017, 0.0, 0.0017));
@@ -290,8 +302,10 @@ fn solve(project: &Project, null: &OtherElement, nodes: &[Node], offset: [f64; 3
         let inv = parent.inverse();
         let pivot = node_position(project, &cache, chain[i]).unwrap_or(before[i]);
         let current_next = node_position(project, &cache, chain[i + 1]).unwrap_or(before[i + 1]);
-        let from = (inv.transform_point3(current_next) - inv.transform_point3(pivot)).normalize_or_zero();
-        let to = (inv.transform_point3(points[i + 1]) - inv.transform_point3(pivot)).normalize_or_zero();
+        let from =
+            (inv.transform_point3(current_next) - inv.transform_point3(pivot)).normalize_or_zero();
+        let to =
+            (inv.transform_point3(points[i + 1]) - inv.transform_point3(pivot)).normalize_or_zero();
         if from.length_squared() < 0.5 || to.length_squared() < 0.5 {
             continue;
         }
@@ -325,7 +339,11 @@ mod tests {
 
     #[test]
     fn fabrik_reaches_reachable_target() {
-        let mut pts = vec![Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, 10.0, 0.0)];
+        let mut pts = vec![
+            Vec3::ZERO,
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(0.0, 10.0, 0.0),
+        ];
         let target = Vec3::new(4.0, 6.0, 0.0);
         fabrik(&mut pts, target, Some(Vec3::new(10.0, 5.0, 0.0)));
         assert!(pts[2].distance(target) < 0.01, "{pts:?}");

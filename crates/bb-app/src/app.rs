@@ -88,6 +88,10 @@ pub struct BlockrustApp {
     pub allow_close: bool,
     pub status: String,
     pub frame_ms: f32,
+    /// Modification time of the open file, to reload it when another
+    /// program (e.g. the Blockrust MCP server) writes it.
+    pub file_mtime: Option<std::time::SystemTime>,
+    last_file_check: Option<std::time::Instant>,
 }
 
 impl BlockrustApp {
@@ -121,6 +125,8 @@ impl BlockrustApp {
             allow_close: false,
             status: "Ready".into(),
             frame_ms: 0.0,
+            file_mtime: None,
+            last_file_check: None,
         };
         app.new_project("java_block");
         if let Some(file) = file {
@@ -198,7 +204,8 @@ impl BlockrustApp {
             Some(mesh) => {
                 edit.vertices.retain(|k| mesh.vertex(k).is_some());
                 edit.faces.retain(|k| mesh.face(k).is_some());
-                edit.edges.retain(|(a, b)| !mesh.faces_with_edge(a, b).is_empty());
+                edit.edges
+                    .retain(|(a, b)| !mesh.faces_with_edge(a, b).is_empty());
             }
             None => self.mesh_edit = None,
         }
@@ -258,7 +265,9 @@ impl BlockrustApp {
 
     /// Selects an edge and its two vertices.
     pub fn select_edge(&mut self, a: String, b: String, additive: bool) {
-        let Some(edit) = &mut self.mesh_edit else { return };
+        let Some(edit) = &mut self.mesh_edit else {
+            return;
+        };
         edit.faces.clear();
         if !additive {
             edit.edges.clear();
@@ -281,22 +290,34 @@ impl BlockrustApp {
     /// Loop cut through the selected edge (or the edge between the two
     /// selected vertices).
     pub fn loop_cut_selected(&mut self) {
-        let Some(edit) = self.mesh_edit.clone() else { return };
-        let edge = edit.edges.last().cloned().or_else(|| match edit.vertices.as_slice() {
-            [a, b] => Some((a.clone(), b.clone())),
-            _ => None,
-        });
-        let Some((a, b)) = edge else {
-            return self.set_status("Loop cut: select the edge the new loop should cross (click an edge)");
+        let Some(edit) = self.mesh_edit.clone() else {
+            return;
         };
-        let new = self.history.edit(&mut self.project, "Loop Cut", Aspects::elements([edit.mesh]), |p| {
-            let keys = p
-                .element_mut(edit.mesh)
-                .and_then(Element::as_mesh_mut)
-                .map(|m| m.loop_cut(&a, &b, 0.5))
-                .unwrap_or_default();
-            (keys, Aspects::default())
-        });
+        let edge = edit
+            .edges
+            .last()
+            .cloned()
+            .or_else(|| match edit.vertices.as_slice() {
+                [a, b] => Some((a.clone(), b.clone())),
+                _ => None,
+            });
+        let Some((a, b)) = edge else {
+            return self
+                .set_status("Loop cut: select the edge the new loop should cross (click an edge)");
+        };
+        let new = self.history.edit(
+            &mut self.project,
+            "Loop Cut",
+            Aspects::elements([edit.mesh]),
+            |p| {
+                let keys = p
+                    .element_mut(edit.mesh)
+                    .and_then(Element::as_mesh_mut)
+                    .map(|m| m.loop_cut(&a, &b, 0.5))
+                    .unwrap_or_default();
+                (keys, Aspects::default())
+            },
+        );
         if new.is_empty() {
             self.set_status("Loop cut needs quads on both sides of the edge");
         } else {
@@ -312,25 +333,34 @@ impl BlockrustApp {
 
     /// Knife: connects the two selected vertices across their shared face.
     pub fn knife_selected(&mut self) {
-        let Some(edit) = self.mesh_edit.clone() else { return };
+        let Some(edit) = self.mesh_edit.clone() else {
+            return;
+        };
         let [a, b] = edit.vertices.as_slice() else {
             return self.set_status("Knife: select exactly two vertices of the same face");
         };
         let (a, b) = (a.clone(), b.clone());
-        let done = self.history.edit(&mut self.project, "Knife", Aspects::elements([edit.mesh]), |p| {
-            let r = p
-                .element_mut(edit.mesh)
-                .and_then(Element::as_mesh_mut)
-                .and_then(|m| m.connect_vertices(&a, &b));
-            (r.is_some(), Aspects::default())
-        });
+        let done = self.history.edit(
+            &mut self.project,
+            "Knife",
+            Aspects::elements([edit.mesh]),
+            |p| {
+                let r = p
+                    .element_mut(edit.mesh)
+                    .and_then(Element::as_mesh_mut)
+                    .and_then(|m| m.connect_vertices(&a, &b));
+                (r.is_some(), Aspects::default())
+            },
+        );
         if done {
             if let Some(e) = &mut self.mesh_edit {
                 e.edges = vec![(a, b)];
             }
             self.set_status("Knife: face split in two");
         } else {
-            self.set_status("Knife: the two vertices must share a face and not already be connected");
+            self.set_status(
+                "Knife: the two vertices must share a face and not already be connected",
+            );
         }
         self.changed();
     }
@@ -415,16 +445,20 @@ impl BlockrustApp {
             "Delete Mesh Parts",
             Aspects::elements([edit.mesh]),
             |p| {
-                            if let Some(m) = p.element_mut(edit.mesh).and_then(Element::as_mesh_mut) {
-                if !edit.faces.is_empty() {
-                    m.delete_faces(&edit.faces);
-                } else if !edit.edges.is_empty() {
-                    let faces: Vec<String> = edit.edges.iter().flat_map(|(a, b)| m.faces_with_edge(a, b)).collect();
-                    m.delete_faces(&faces);
-                } else {
-                    m.delete_vertices(&edit.vertices);
+                if let Some(m) = p.element_mut(edit.mesh).and_then(Element::as_mesh_mut) {
+                    if !edit.faces.is_empty() {
+                        m.delete_faces(&edit.faces);
+                    } else if !edit.edges.is_empty() {
+                        let faces: Vec<String> = edit
+                            .edges
+                            .iter()
+                            .flat_map(|(a, b)| m.faces_with_edge(a, b))
+                            .collect();
+                        m.delete_faces(&faces);
+                    } else {
+                        m.delete_vertices(&edit.vertices);
+                    }
                 }
-            }
                 ((), Aspects::default())
             },
         );
@@ -776,6 +810,20 @@ impl BlockrustApp {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        if is_json
+            && let Ok(text) = std::fs::read_to_string(path)
+            && !text.contains("minecraft:geometry")
+            && !text.contains("\"geometry.")
+        {
+            if text.contains("\"animation_controllers\"") {
+                self.import_controllers_text(&text, path);
+                return;
+            }
+            if text.contains("\"animations\"") && !text.contains("\"elements\"") {
+                self.import_animations_text(&text, path);
+                return;
+            }
+        }
         let result = std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
             .and_then(|text| {
@@ -800,6 +848,7 @@ impl BlockrustApp {
                 self.project = project;
                 // Imported JSON is not a project file: Save asks for a .bbmodel.
                 self.path = (!is_json).then(|| path.to_path_buf());
+                self.file_mtime = file_mtime(path);
                 self.reset_after_load();
                 self.frame_all();
                 self.set_status(format!(
@@ -811,6 +860,140 @@ impl BlockrustApp {
             }
             Err(e) => self.set_status(format!("Could not open {}: {e}", path.display())),
         }
+    }
+
+    /// Adds the animations of a Bedrock `.animation.json` file to the project.
+    pub fn import_animations_text(&mut self, text: &str, path: &Path) {
+        match bb_anim::bedrock::parse(&self.project, text) {
+            Ok(list) => {
+                let n = list.len();
+                let first = list.first().map(|a| a.uuid);
+                self.history
+                    .begin(&self.project, Aspects::default().with_animations());
+                for a in list {
+                    // Replace animations with the same name, like Blockbench.
+                    self.project.animations.retain(|x| x.name != a.name);
+                    self.project.animations.push(a);
+                }
+                self.history
+                    .finish(&self.project, "Import Animations", &Aspects::default());
+                if let Some(id) = first {
+                    self.anim.current = Some(id);
+                }
+                self.set_mode(Mode::Animate);
+                self.changed();
+                self.set_status(format!("Imported {n} animation(s) from {}", path.display()));
+            }
+            Err(e) => self.set_status(format!("Could not import {}: {e}", path.display())),
+        }
+    }
+
+    /// Adds the controllers of a Bedrock `.animation_controllers.json` file.
+    pub fn import_controllers_text(&mut self, text: &str, path: &Path) {
+        match bb_anim::bedrock::parse_controllers(&self.project, text) {
+            Ok(list) => {
+                let n = list.len();
+                self.history
+                    .begin(&self.project, Aspects::default().with_animations());
+                let mut all = bb_core::controller::load(&self.project);
+                for c in list {
+                    all.retain(|x| x.name != c.name);
+                    all.push(c);
+                }
+                bb_core::controller::store(&mut self.project, &all);
+                self.history
+                    .finish(&self.project, "Import Controllers", &Aspects::default());
+                self.set_mode(Mode::Animate);
+                self.anim.show_controllers = true;
+                self.changed();
+                self.set_status(format!(
+                    "Imported {n} controller(s) from {}",
+                    path.display()
+                ));
+            }
+            Err(e) => self.set_status(format!("Could not import {}: {e}", path.display())),
+        }
+    }
+
+    pub fn import_animation_dialog(&mut self) {
+        let mut dialog =
+            rfd::FileDialog::new().add_filter("Bedrock animation / controllers", &["json"]);
+        if let Some(dir) = self.project_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.open_path(&path);
+        }
+    }
+
+    /// Reloads the open `.bbmodel` when another program changed it and
+    /// there are no unsaved edits (checked about once a second).
+    fn reload_if_changed(&mut self, ctx: &egui::Context) {
+        let now = std::time::Instant::now();
+        if self
+            .last_file_check
+            .is_some_and(|t| now.duration_since(t).as_secs_f32() < 1.0)
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+            return;
+        }
+        self.last_file_check = Some(now);
+        ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let mtime = file_mtime(&path);
+        if mtime.is_none() || mtime == self.file_mtime {
+            return;
+        }
+        if self.history.is_dirty() {
+            self.file_mtime = mtime;
+            self.set_status(
+                "The file changed on disk; you have unsaved edits, so it was not reloaded",
+            );
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        match bbmodel::parse(&text) {
+            Ok(project) => {
+                let camera = self.camera;
+                let mode = self.mode;
+                let current_anim = self.anim.current;
+                self.project = project;
+                self.reset_after_load();
+                self.camera = camera;
+                self.anim.current = current_anim;
+                if mode != self.mode {
+                    self.set_mode(mode);
+                }
+                self.file_mtime = mtime;
+                self.set_status(format!("Reloaded {} (changed on disk)", path.display()));
+            }
+            Err(_) => {
+                // Probably caught mid-write: try again next second.
+            }
+        }
+    }
+
+    pub fn add_null_object(&mut self) {
+        let parent = self.insertion_parent();
+        let position = parent
+            .and_then(|p| self.project.group(p))
+            .map_or([0.0; 3], |g| g.origin);
+        let null = bb_core::OtherElement::null_object("null_object", position);
+        let id = self.history.edit(
+            &mut self.project,
+            "Add Null Object",
+            Aspects::structure([], []),
+            |p| {
+                let id = p.add_element(Element::Other(null), parent);
+                (id, Aspects::elements([id]))
+            },
+        );
+        self.selection = vec![id];
+        self.changed();
     }
 
     fn reset_after_load(&mut self) {
@@ -842,6 +1025,11 @@ impl BlockrustApp {
                 "Bedrock animation",
                 "animation.json",
                 bb_anim::bedrock::compile(&self.project),
+            ),
+            "bedrock_controllers" => (
+                "Bedrock animation controllers",
+                "animation_controllers.json",
+                bb_core::controller::compile(&bb_core::controller::load(&self.project)),
             ),
             _ => return,
         };
@@ -899,6 +1087,7 @@ impl BlockrustApp {
         match std::fs::write(path, bbmodel::compile(&copy, false)) {
             Ok(()) => {
                 self.path = Some(path.to_path_buf());
+                self.file_mtime = file_mtime(path);
                 self.history.mark_saved();
                 self.set_status(format!("Saved {}", path.display()));
             }
@@ -1237,7 +1426,21 @@ impl BlockrustApp {
                         ui.close();
                         self.export("bedrock_animation");
                     }
+                    if ui
+                        .add_enabled(
+                            !bb_core::controller::load(&self.project).is_empty(),
+                            egui::Button::new("Bedrock Animation Controllers (.json)…"),
+                        )
+                        .clicked()
+                    {
+                        ui.close();
+                        self.export("bedrock_controllers");
+                    }
                 });
+                if ui.button("Import Animations / Controllers…").clicked() {
+                    ui.close();
+                    self.import_animation_dialog();
+                }
                 if ui.button("Import Texture…").clicked() {
                     ui.close();
                     self.import_texture_dialog();
@@ -1290,6 +1493,14 @@ impl BlockrustApp {
                     .clicked()
                 {
                     self.add_group();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(self.project.is_bone_rig(), egui::Button::new("Add Null Object (IK)"))
+                    .on_hover_text("A helper whose animated position drives an IK chain")
+                    .clicked()
+                {
+                    self.add_null_object();
                     ui.close();
                 }
                 let has_selection = !self.selection.is_empty();
@@ -1491,12 +1702,14 @@ impl eframe::App for BlockrustApp {
         }
 
         self.handle_dropped_files(&ctx);
+        self.reload_if_changed(&ctx);
         self.shortcuts(&ctx);
 
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
         if self.mode == Mode::Animate {
             crate::anim_panel::tick(self, &ctx);
+            crate::controller_panel::tick(self, &ctx);
             egui::Panel::bottom("timeline")
                 .resizable(true)
                 .default_size(230.0)
@@ -1541,6 +1754,10 @@ impl eframe::App for BlockrustApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
         self.frame_ms = self.frame_ms * 0.9 + start.elapsed().as_secs_f32() * 1000.0 * 0.1;
     }
+}
+
+fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 fn apply_style(ctx: &egui::Context) {

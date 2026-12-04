@@ -64,7 +64,13 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         );
         let (origin, dir) = app.camera.ray(ndc, rect.width() / rect.height().max(1.0));
         let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
-        if app.mesh_edit.is_some() {
+        let marker = helper_markers(app, rect)
+            .into_iter()
+            .filter(|(_, p, _)| p.distance(pos) < 9.0)
+            .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+        if let Some((id, ..)) = marker.filter(|_| app.mesh_edit.is_none()) {
+            app.select(id, additive);
+        } else if app.mesh_edit.is_some() {
             mesh_edit_click(app, rect, pos, origin, dir, additive);
         } else if app.mode == Mode::Animate {
             // Animate mode selects bones: clicking a cube selects its group.
@@ -101,7 +107,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
                 mesh: e.mesh,
                 selected_vertices: e.vertices.clone(),
                 selected_faces: e.faces.clone(),
-            selected_edges: e.edges.clone(),
+                selected_edges: e.edges.clone(),
             }),
         show_grid: app.show_grid,
         solid: app.solid_view,
@@ -164,6 +170,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         Color32::WHITE,
     );
     paint_vertices(app, ui, rect);
+    paint_helpers(app, ui, rect);
     if app.mode != Mode::Paint {
         crate::gizmo::paint(app, ui, rect);
     }
@@ -217,7 +224,8 @@ fn mesh_edit_click(
         return;
     }
     // Then the nearest edge within 6 px.
-    let screen: std::collections::HashMap<String, egui::Pos2> = vertex_screen_positions(app, rect).into_iter().collect();
+    let screen: std::collections::HashMap<String, egui::Pos2> =
+        vertex_screen_positions(app, rect).into_iter().collect();
     let edge = app
         .mesh_edit
         .as_ref()
@@ -279,4 +287,86 @@ fn paint_vertices(app: &BlockrustApp, ui: &egui::Ui, rect: Rect) {
 
 fn wgpu_filter() -> eframe::wgpu::FilterMode {
     eframe::wgpu::FilterMode::Linear
+}
+
+/// Null objects and locators: (uuid, screen position, IK target position).
+fn helper_markers(
+    app: &BlockrustApp,
+    rect: Rect,
+) -> Vec<(bb_core::Uuid, egui::Pos2, Option<egui::Pos2>)> {
+    let cache = bb_core::transform::TransformCache::with_pose(&app.project, app.anim.pose.as_ref());
+    let anim = crate::anim_panel::current_animation(app).filter(|_| app.mode == Mode::Animate);
+    let mut sampler = bb_anim::Sampler::default();
+    let mut out = Vec::new();
+    for e in &app.project.elements {
+        let bb_core::Element::Other(o) = e else {
+            continue;
+        };
+        if !(o.kind == "null_object" || o.kind == "locator") || !cache.parents_visible(o.uuid) {
+            continue;
+        }
+        let mut p = o.position();
+        if let Some(a) = anim.and_then(|a| a.animator(o.uuid)) {
+            let kfs: Vec<_> = a.channel("position").collect();
+            if let Some(off) = sampler.channel(&kfs, app.anim.time) {
+                for i in 0..3 {
+                    p[i] += off[i];
+                }
+            }
+        }
+        let world = cache.point(o.uuid, p);
+        let Some(screen) = crate::gizmo::project_point(app, rect, world) else {
+            continue;
+        };
+        let target = o
+            .str_field("ik_target")
+            .parse::<bb_core::Uuid>()
+            .ok()
+            .and_then(|t| {
+                if app.project.group(t).is_some() {
+                    Some(cache.group_matrix(t).transform_point3(glam::Vec3::ZERO))
+                } else {
+                    match app.project.element(t) {
+                        Some(bb_core::Element::Other(x)) => Some(cache.point(t, x.position())),
+                        _ => None,
+                    }
+                }
+            })
+            .and_then(|w| crate::gizmo::project_point(app, rect, w));
+        out.push((o.uuid, screen, target));
+    }
+    out
+}
+
+fn paint_helpers(app: &BlockrustApp, ui: &egui::Ui, rect: Rect) {
+    let painter = ui.painter_at(rect);
+    for (id, p, target) in helper_markers(app, rect) {
+        let selected = app.selection.contains(&id);
+        let null = crate::anim_panel::is_null_object(app, id);
+        let color = if selected {
+            Color32::from_rgb(0xff, 0xd0, 0x40)
+        } else if null {
+            Color32::from_rgb(0xe0, 0x9c, 0xff)
+        } else {
+            Color32::from_rgb(0x9c, 0xd8, 0xff)
+        };
+        if let Some(t) = target {
+            painter.add(egui::Shape::dashed_line(
+                &[p, t],
+                egui::Stroke::new(1.0, color.gamma_multiply(0.7)),
+                4.0,
+                3.0,
+            ));
+        }
+        let r = 6.0;
+        painter.circle_stroke(p, r, egui::Stroke::new(1.5, color));
+        painter.line_segment(
+            [p - egui::vec2(r + 3.0, 0.0), p + egui::vec2(r + 3.0, 0.0)],
+            egui::Stroke::new(1.0, color),
+        );
+        painter.line_segment(
+            [p - egui::vec2(0.0, r + 3.0), p + egui::vec2(0.0, r + 3.0)],
+            egui::Stroke::new(1.0, color),
+        );
+    }
 }
