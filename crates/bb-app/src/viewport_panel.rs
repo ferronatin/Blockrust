@@ -5,7 +5,7 @@ use bb_render::{SceneMesh, SceneOptions, Viewport};
 use eframe::egui::{self, Color32, Rect, Sense, pos2};
 use glam::Vec2;
 
-use crate::app::BlockrustApp;
+use crate::app::{BlockrustApp, Mode};
 
 pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -20,8 +20,17 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         return;
     };
 
-    // --- gizmo first: it may claim the pointer ---
-    let gizmo_owns_pointer = crate::gizmo::interact(app, ui, rect, &response);
+    app.anim.pose = if app.mode == Mode::Animate {
+        crate::anim_panel::current_pose(app)
+    } else {
+        None
+    };
+
+    // --- tools first: they may claim the pointer ---
+    let gizmo_owns_pointer = match app.mode {
+        Mode::Paint => crate::paint::viewport_interact(app, ui, &response, rect),
+        _ => crate::gizmo::interact(app, ui, rect, &response),
+    };
 
     // --- navigation (Blockbench: left drag rotates, right/middle drag pans) ---
     if !gizmo_owns_pointer {
@@ -46,6 +55,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
     // --- picking ---
     if response.clicked()
         && !gizmo_owns_pointer
+        && app.mode != Mode::Paint
         && let Some(pos) = response.interact_pointer_pos()
     {
         let ndc = Vec2::new(
@@ -54,10 +64,26 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         );
         let (origin, dir) = app.camera.ray(ndc, rect.width() / rect.height().max(1.0));
         let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
-        match bb_render::pick::pick_cube(&app.project, origin, dir) {
-            Some((id, _)) => app.select(id, additive),
-            None if !additive => app.clear_selection(),
-            None => {}
+        if app.mesh_edit.is_some() {
+            mesh_edit_click(app, rect, pos, origin, dir, additive);
+        } else if app.mode == Mode::Animate {
+            // Animate mode selects bones: clicking a cube selects its group.
+            let hit = bb_render::pick::pick_element_posed(
+                &app.project,
+                app.anim.pose.as_ref(),
+                origin,
+                dir,
+            );
+            match hit.map(|(id, _)| app.project.parent_of(id).unwrap_or(id)) {
+                Some(id) => app.select(id, false),
+                None => app.clear_selection(),
+            }
+        } else {
+            match bb_render::pick::pick_element(&app.project, origin, dir) {
+                Some((id, _)) => app.select(id, additive),
+                None if !additive => app.clear_selection(),
+                None => {}
+            }
         }
     }
 
@@ -68,8 +94,17 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         || app.synced_textures_revision != Some(app.textures_revision);
     let options = needs_scene.then(|| SceneOptions {
         selected: app.selected_elements(),
+        mesh_edit: app
+            .mesh_edit
+            .as_ref()
+            .map(|e| bb_render::mesh::MeshEditOverlay {
+                mesh: e.mesh,
+                selected_vertices: e.vertices.clone(),
+                selected_faces: e.faces.clone(),
+            }),
         show_grid: app.show_grid,
         solid: app.solid_view,
+        pose: app.anim.pose.clone(),
     });
     let viewport = app
         .viewport
@@ -83,6 +118,12 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         app.synced_textures_revision = Some(app.textures_revision);
         app.rendered_revision = None;
     }
+    for (uuid, image) in crate::paint::take_gpu_updates(app) {
+        if let Some(vp) = app.viewport.as_mut() {
+            vp.update_texture_image(device, queue, uuid, &image);
+        }
+    }
+    let viewport = app.viewport.as_mut().expect("created above");
     if let Some(options) = options {
         let scene = SceneMesh::build(&app.project, &options, &|u| viewport.image_size(u));
         viewport.upload_scene(device, queue, &scene);
@@ -121,7 +162,10 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
         Color32::WHITE,
     );
-    crate::gizmo::paint(app, ui, rect);
+    paint_vertices(app, ui, rect);
+    if app.mode != Mode::Paint {
+        crate::gizmo::paint(app, ui, rect);
+    }
 
     if app.project.elements.is_empty() {
         ui.painter().text(
@@ -130,6 +174,81 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
             "Ctrl+N adds a cube · drop a .bbmodel or .png here",
             egui::FontId::proportional(14.0),
             Color32::from_gray(140),
+        );
+    }
+}
+
+/// Screen positions of the edited mesh's vertices.
+fn vertex_screen_positions(app: &BlockrustApp, rect: Rect) -> Vec<(String, egui::Pos2)> {
+    let Some(edit) = &app.mesh_edit else {
+        return Vec::new();
+    };
+    let Some(mesh) = app.project.element(edit.mesh).and_then(|e| e.as_mesh()) else {
+        return Vec::new();
+    };
+    let m = bb_core::transform::TransformCache::new(&app.project).mesh_matrix(mesh);
+    mesh.vertices
+        .iter()
+        .filter_map(|(k, p)| {
+            let w = m.transform_point3(glam::Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32));
+            crate::gizmo::project_point(app, rect, w).map(|s| (k.clone(), s))
+        })
+        .collect()
+}
+
+/// In mesh edit mode a click selects the nearest vertex within 8 px, else
+/// the face under the mouse.
+fn mesh_edit_click(
+    app: &mut BlockrustApp,
+    rect: Rect,
+    pos: egui::Pos2,
+    origin: glam::Vec3,
+    dir: glam::Vec3,
+    additive: bool,
+) {
+    let nearest = vertex_screen_positions(app, rect)
+        .into_iter()
+        .map(|(k, s)| (k, s.distance(pos)))
+        .filter(|(_, d)| *d < 8.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((key, _)) = nearest {
+        app.select_vertex(key, additive);
+        return;
+    }
+    let Some(edit) = &app.mesh_edit else { return };
+    let face = app
+        .project
+        .element(edit.mesh)
+        .and_then(|e| e.as_mesh())
+        .and_then(|m| bb_render::pick::pick_mesh_face(&app.project, m, origin, dir));
+    match face {
+        Some((key, _)) => app.select_face(key, additive),
+        None if !additive => {
+            if let Some(e) = &mut app.mesh_edit {
+                e.vertices.clear();
+                e.faces.clear();
+            }
+            app.changed();
+        }
+        None => {}
+    }
+}
+
+fn paint_vertices(app: &BlockrustApp, ui: &egui::Ui, rect: Rect) {
+    let Some(edit) = &app.mesh_edit else { return };
+    let painter = ui.painter_at(rect);
+    for (key, pos) in vertex_screen_positions(app, rect) {
+        let selected = edit.vertices.contains(&key);
+        let (r, color) = if selected {
+            (4.0, Color32::from_rgb(0xff, 0x9e, 0x33))
+        } else {
+            (3.0, Color32::from_gray(235))
+        };
+        painter.circle(
+            pos,
+            r,
+            color,
+            egui::Stroke::new(1.0, Color32::from_gray(20)),
         );
     }
 }

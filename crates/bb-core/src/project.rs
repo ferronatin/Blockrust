@@ -48,6 +48,7 @@ pub struct Project {
     pub groups: Vec<Group>,
     pub outliner: Vec<OutlinerNode>,
     pub textures: Vec<Texture>,
+    pub animations: Vec<crate::Animation>,
     /// Top-level keys Blockrust does not handle yet (animations, collections,
     /// display settings, ...). Written back unchanged.
     pub extra: Extra,
@@ -261,19 +262,32 @@ impl Project {
         let mut max = [f32::MIN; 3];
         let mut any = false;
         let transforms = crate::transform::TransformCache::new(self);
-        for e in &self.elements {
-            let Some(cube) = e.as_cube() else { continue };
-            if !cube.visibility {
-                continue;
+        let mut add = |w: glam::Vec3| {
+            for i in 0..3 {
+                min[i] = min[i].min(w[i]);
+                max[i] = max[i].max(w[i]);
             }
-            let m = transforms.cube_matrix(cube);
-            for p in crate::transform::cube_corners(cube) {
-                let w = m.transform_point3(p);
-                for i in 0..3 {
-                    min[i] = min[i].min(w[i]);
-                    max[i] = max[i].max(w[i]);
+            any = true;
+        };
+        for e in &self.elements {
+            match e {
+                crate::Element::Cube(cube) if cube.visibility => {
+                    let m = transforms.cube_matrix(cube);
+                    for p in crate::transform::cube_corners(cube) {
+                        add(m.transform_point3(p));
+                    }
                 }
-                any = true;
+                crate::Element::Mesh(mesh) if mesh.visibility => {
+                    let m = transforms.mesh_matrix(mesh);
+                    for (_, p) in &mesh.vertices {
+                        add(m.transform_point3(glam::Vec3::new(
+                            p[0] as f32,
+                            p[1] as f32,
+                            p[2] as f32,
+                        )));
+                    }
+                }
+                _ => {}
             }
         }
         any.then_some((min, max))

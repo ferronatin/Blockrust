@@ -12,10 +12,12 @@ name = "blockrust"
 path = "src/main.rs"
 
 [dependencies]
+bb-anim.workspace = true
 bb-core.workspace = true
 bb-formats.workspace = true
 bb-history.workspace = true
 bb-render.workspace = true
+bb-texture.workspace = true
 glam.workspace = true
 image.workspace = true
 base64.workspace = true

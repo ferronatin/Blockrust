@@ -2,11 +2,14 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anim_panel;
 mod app;
 mod gizmo;
 mod outliner_panel;
+mod paint;
 mod properties_panel;
 mod textures_panel;
+mod uv_panel;
 mod viewport_panel;
 
 fn main() -> eframe::Result {

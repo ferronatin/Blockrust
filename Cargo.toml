@@ -1,10 +1,12 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/bb-anim",
     "crates/bb-core",
     "crates/bb-formats",
     "crates/bb-history",
     "crates/bb-render",
+    "crates/bb-texture",
     "crates/bb-app",
 ]
 
@@ -16,10 +18,12 @@ repository = "https://github.com/ferronatin/Blockrust"
 rust-version = "1.88"
 
 [workspace.dependencies]
+bb-anim = { path = "crates/bb-anim" }
 bb-core = { path = "crates/bb-core" }
 bb-formats = { path = "crates/bb-formats" }
 bb-history = { path = "crates/bb-history" }
 bb-render = { path = "crates/bb-render" }
+bb-texture = { path = "crates/bb-texture" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

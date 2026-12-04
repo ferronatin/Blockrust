@@ -399,6 +399,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "bb-anim"
+version = "0.1.0"
+dependencies = [
+ "bb-core",
+ "serde_json",
+]
+
+[[package]]
 name = "bb-core"
 version = "0.1.0"
 dependencies = [
@@ -438,6 +446,16 @@ dependencies = [
  "image",
  "pollster 0.4.0",
  "wgpu",
+]
+
+[[package]]
+name = "bb-texture"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bb-core",
+ "image",
+ "serde_json",
 ]
 
 [[package]]
@@ -503,10 +521,12 @@ name = "blockrust"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bb-anim",
  "bb-core",
  "bb-formats",
  "bb-history",
  "bb-render",
+ "bb-texture",
  "eframe",
  "glam",
  "image",

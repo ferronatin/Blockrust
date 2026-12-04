@@ -81,49 +81,77 @@ pub fn cube_matrix(project: &Project, cube: &Cube) -> Mat4 {
 /// each parent separately is O(n) per element.
 pub struct TransformCache {
     parents: std::collections::HashMap<Uuid, (Mat4, Vec3, bool)>,
+    /// World matrix of each bone (including any animation pose).
+    groups: std::collections::HashMap<Uuid, Mat4>,
     rotates_like_java: bool,
 }
 
 impl TransformCache {
     pub fn new(project: &Project) -> TransformCache {
-        fn walk(
-            project: &Project,
-            nodes: &[crate::OutlinerNode],
-            parent: (Mat4, Vec3, bool),
-            out: &mut std::collections::HashMap<Uuid, (Mat4, Vec3, bool)>,
-        ) {
+        TransformCache::with_pose(project, None)
+    }
+
+    /// Like [`TransformCache::new`], with animation offsets applied to the
+    /// bones (Blockbench adds the animated rotation and position to the
+    /// bone's rest values and multiplies the scale).
+    pub fn with_pose(project: &Project, pose: Option<&crate::Pose>) -> TransformCache {
+        struct Walk<'a> {
+            project: &'a Project,
+            pose: Option<&'a crate::Pose>,
+            parents: std::collections::HashMap<Uuid, (Mat4, Vec3, bool)>,
+            groups: std::collections::HashMap<Uuid, Mat4>,
+        }
+        fn walk(w: &mut Walk, nodes: &[crate::OutlinerNode], parent: (Mat4, Vec3, bool)) {
             for node in nodes {
-                out.insert(node.uuid(), parent);
+                w.parents.insert(node.uuid(), parent);
                 if let crate::OutlinerNode::Group { uuid, children, .. } = node {
-                    let Some(group) = project.group(*uuid) else {
+                    let Some(group) = w.project.group(*uuid) else {
                         continue;
                     };
                     let visible = parent.2 && group.visibility;
-                    let child = if project.is_bone_rig() {
+                    let child = if w.project.is_bone_rig() {
                         let origin = v(group.origin);
+                        let p = w
+                            .pose
+                            .and_then(|p| p.get(uuid))
+                            .copied()
+                            .unwrap_or_default();
+                        let rot = [
+                            group.rotation[0] + p.rotation[0],
+                            group.rotation[1] + p.rotation[1],
+                            group.rotation[2] + p.rotation[2],
+                        ];
                         let m = parent.0
-                            * Mat4::from_rotation_translation(
-                                rotation_quat(group.rotation),
-                                origin - parent.1,
+                            * Mat4::from_scale_rotation_translation(
+                                v(p.scale),
+                                rotation_quat(rot),
+                                origin - parent.1 + v(p.position),
                             );
+                        w.groups.insert(*uuid, m);
                         (m, origin, visible)
                     } else {
                         (Mat4::IDENTITY, Vec3::ZERO, visible)
                     };
-                    walk(project, children, child, out);
+                    walk(w, children, child);
                 }
             }
         }
-        let mut parents =
-            std::collections::HashMap::with_capacity(project.elements.len() + project.groups.len());
-        walk(
+        let mut w = Walk {
             project,
+            pose,
+            parents: std::collections::HashMap::with_capacity(
+                project.elements.len() + project.groups.len(),
+            ),
+            groups: std::collections::HashMap::new(),
+        };
+        walk(
+            &mut w,
             &project.outliner,
             (Mat4::IDENTITY, Vec3::ZERO, true),
-            &mut parents,
         );
         TransformCache {
-            parents,
+            parents: w.parents,
+            groups: w.groups,
             rotates_like_java: project.rotates_cubes_like_java(),
         }
     }
@@ -131,6 +159,25 @@ impl TransformCache {
     /// `false` when a parent group is hidden.
     pub fn parents_visible(&self, uuid: Uuid) -> bool {
         self.parents.get(&uuid).is_none_or(|p| p.2)
+    }
+
+    /// World matrix of a mesh: vertices are in its local space.
+    pub fn mesh_matrix(&self, mesh: &crate::Mesh) -> Mat4 {
+        let (parent, parent_origin, _) =
+            self.parents
+                .get(&mesh.uuid)
+                .copied()
+                .unwrap_or((Mat4::IDENTITY, Vec3::ZERO, true));
+        parent
+            * Mat4::from_rotation_translation(
+                rotation_quat(mesh.rotation),
+                v(mesh.origin) - parent_origin,
+            )
+    }
+
+    /// World matrix of a group (bone), identity in non-bone formats.
+    pub fn group_matrix(&self, uuid: Uuid) -> Mat4 {
+        self.groups.get(&uuid).copied().unwrap_or(Mat4::IDENTITY)
     }
 
     /// Same as [`cube_matrix`], without walking the outliner.
@@ -233,6 +280,43 @@ mod tests {
                 .cube_matrix(cube)
                 .abs_diff_eq(m, 1e-6)
         );
+    }
+
+    #[test]
+    fn pose_rotates_bone_children() {
+        let mut p = Project::new("bedrock");
+        let g = p.add_group(
+            Group {
+                origin: [0.0, 8.0, 0.0],
+                ..Default::default()
+            },
+            None,
+        );
+        let id = p.add_element(
+            Element::Cube(Cube {
+                from: [0.0, 8.0, 0.0],
+                to: [4.0, 9.0, 1.0],
+                origin: [0.0, 8.0, 0.0],
+                ..Default::default()
+            }),
+            Some(g),
+        );
+        let mut pose = crate::Pose::new();
+        pose.insert(
+            g,
+            crate::BonePose {
+                rotation: [0.0, 0.0, 90.0],
+                position: [0.0, 2.0, 0.0],
+                ..Default::default()
+            },
+        );
+        let cache = TransformCache::with_pose(&p, Some(&pose));
+        let cube = p.element(id).unwrap().as_cube().unwrap();
+        let w = cache
+            .cube_matrix(cube)
+            .transform_point3(Vec3::new(4.0, 0.0, 0.0));
+        // Same as the rest-pose test, rotated by the pose and lifted by 2.
+        assert!((w - Vec3::new(0.0, 14.0, 0.0)).length() < 1e-4, "{w:?}");
     }
 
     #[test]

@@ -114,7 +114,25 @@ fn bedrock_keeps_unknown_elements_and_animations() {
         kinds,
         ["cube", "cube", "cube", "cube", "cube", "mesh", "locator"]
     );
-    assert!(p.extra["animations"].is_array());
+    let horn = p.elements[5].as_mesh().expect("meshes are parsed");
+    assert_eq!(horn.vertices.len(), 3);
+    assert_eq!(horn.faces.len(), 1);
+    assert_eq!(horn.faces[0].1.uv_of("b"), [1.0, 0.0]);
+    assert_eq!(
+        horn.faces[0].1.texture,
+        FaceTexture::Texture(p.textures[0].uuid)
+    );
+    assert_eq!(p.animations.len(), 1);
+    let anim = &p.animations[0];
+    assert_eq!(anim.name, "animation.robot.wave");
+    assert_eq!(anim.loop_mode, "loop");
+    let arm = p.groups.iter().find(|g| g.name == "rightArm").unwrap();
+    let kf = &anim.animator(arm.uuid).unwrap().keyframes[0];
+    assert_eq!(kf.channel, "rotation");
+    assert_eq!(
+        kf.data_points[0].values[2],
+        "math.sin(query.anim_time*360)*20"
+    );
     // Nested bones.
     let OutlinerNode::Group { children, .. } = &p.outliner[0] else {
         panic!()
@@ -163,4 +181,75 @@ fn codec_trait_and_errors() {
     assert!(parse("[]").is_err());
     assert!(parse("{\"elements\": []}").is_err());
     assert!(parse("<lz>abc").is_err());
+}
+
+#[test]
+fn bbmodel_exports_to_java_and_back() {
+    let p = parse(&fixture("java_block.bbmodel")).unwrap();
+    let json = bb_formats::java_block::compile(&p);
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["parent"], "block/block");
+    assert_eq!(v["elements"].as_array().unwrap().len(), 3);
+    // Leaves: 45° on Y with rescale, single-axis syntax.
+    let leaves = &v["elements"][1];
+    assert_eq!(leaves["rotation"]["axis"], "y");
+    assert_eq!(leaves["rotation"]["angle"], 45);
+    assert_eq!(leaves["rotation"]["rescale"], true);
+    assert!(
+        leaves["faces"].get("down").is_none(),
+        "disabled faces are not exported"
+    );
+    assert_eq!(v["textures"].as_object().unwrap().len(), 2);
+
+    let back = bb_formats::java_block::parse(&json, None).unwrap();
+    assert_eq!(back.elements.len(), 3);
+    for (a, b) in p.elements.iter().zip(&back.elements) {
+        let (a, b) = (a.as_cube().unwrap(), b.as_cube().unwrap());
+        assert_eq!(a.from, b.from);
+        assert_eq!(a.to, b.to);
+        assert_eq!(a.rotation, b.rotation);
+        assert_eq!(
+            a.face(FaceDirection::North).uv,
+            b.face(FaceDirection::North).uv
+        );
+    }
+}
+
+#[test]
+fn bbmodel_exports_to_bedrock_and_back() {
+    let p = parse(&fixture("bedrock_entity.bbmodel")).unwrap();
+    let json = bb_formats::bedrock::compile(&p);
+    let v: Value = serde_json::from_str(&json).unwrap();
+    let geo = &v["minecraft:geometry"][0];
+    assert_eq!(geo["description"]["identifier"], "geometry.robot");
+    assert_eq!(geo["description"]["texture_width"], 64);
+    let bones = geo["bones"].as_array().unwrap();
+    let names: Vec<_> = bones.iter().map(|b| b["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["body", "head", "rightArm"]);
+    assert_eq!(bones[1]["parent"], "body");
+    assert!(bones[2]["locators"].get("hand_item").is_some());
+
+    let back = bb_formats::bedrock::parse(&json).unwrap();
+    assert_eq!(back.groups.len(), 3);
+    let cubes = |p: &bb_core::Project| {
+        p.elements
+            .iter()
+            .filter_map(|e| e.as_cube().cloned())
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (cubes(&p), cubes(&back));
+    assert_eq!(a.len(), b.len());
+    for x in &a {
+        // Bedrock files do not store cube names; match by geometry.
+        let y = b
+            .iter()
+            .find(|y| y.from == x.from && y.to == x.to && y.inflate == x.inflate)
+            .unwrap_or_else(|| panic!("{} missing after export", x.name));
+        assert_eq!(
+            (x.from, x.to, x.uv_offset, x.inflate),
+            (y.from, y.to, y.uv_offset, y.inflate),
+            "{}",
+            x.name
+        );
+    }
 }

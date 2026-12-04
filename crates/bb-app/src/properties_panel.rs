@@ -55,6 +55,12 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 .is_some_and(|e| e.as_cube().is_some())
             {
                 cube_props(app, ui, id);
+            } else if app
+                .project
+                .element(id)
+                .is_some_and(|e| e.as_mesh().is_some())
+            {
+                mesh_props(app, ui, id);
             } else if app.project.group(id).is_some() {
                 group_props(app, ui, id);
             } else if let Some(e) = app.project.element(id) {
@@ -235,6 +241,84 @@ fn group_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         app.begin_edit("Change Group", Aspects::groups([id]));
         if let Some(target) = app.project.group_mut(id) {
             *target = g;
+        }
+        app.changed();
+    }
+}
+
+fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
+    let Some(before) = app.project.element(id).and_then(|e| e.as_mesh()).cloned() else {
+        return;
+    };
+    let mut m = before.clone();
+    egui::Grid::new("mesh_props")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Name");
+            ui.text_edit_singleline(&mut m.name);
+            ui.end_row();
+            ui.label("Pivot");
+            vec3(ui, &mut m.origin, 0.1);
+            ui.end_row();
+            ui.label("Rotation");
+            vec3(ui, &mut m.rotation, 0.5);
+            ui.end_row();
+            ui.label("Shading");
+            egui::ComboBox::from_id_salt("mesh_shading")
+                .selected_text(&m.shading)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut m.shading, "flat".to_string(), "flat");
+                    ui.selectable_value(&mut m.shading, "smooth".to_string(), "smooth");
+                });
+            ui.end_row();
+            ui.label("Geometry");
+            ui.label(format!(
+                "{} vertices · {} faces",
+                m.vertices.len(),
+                m.faces.len()
+            ));
+            ui.end_row();
+        });
+
+    // Mesh edit mode: move the selected vertices numerically.
+    if let Some(edit) = app.mesh_edit.clone().filter(|e| e.mesh == id) {
+        ui.add_space(6.0);
+        ui.strong("Edit mode");
+        ui.label(format!(
+            "{} vertices · {} faces selected",
+            edit.vertices.len(),
+            edit.faces.len()
+        ));
+        if let Some(center) = m.center_of(edit.vertices.iter().map(String::as_str)) {
+            let mut c = center.to_array();
+            ui.horizontal(|ui| {
+                ui.label("Center");
+                if vec3(ui, &mut c, 0.1) {
+                    let delta = [c[0] - center.x, c[1] - center.y, c[2] - center.z];
+                    m.translate_vertices(&edit.vertices, delta);
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Extrude").on_hover_text("Shift+E").clicked() {
+                app.extrude_selected_faces();
+            }
+            if ui.button("Delete").on_hover_text("Del").clicked() {
+                app.delete_mesh_selection();
+            }
+        });
+        if app.project.element(id).and_then(|e| e.as_mesh()) != Some(&before) {
+            return; // a button above already changed the mesh
+        }
+    } else {
+        ui.weak("Press Tab to edit vertices and faces.");
+    }
+
+    if m != before {
+        app.begin_edit("Change Mesh", Aspects::elements([id]));
+        if let Some(target) = app.project.element_mut(id).and_then(|e| e.as_mesh_mut()) {
+            *target = m;
         }
         app.changed();
     }

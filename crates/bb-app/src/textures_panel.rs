@@ -16,7 +16,7 @@ pub struct Thumbnails {
 }
 
 impl Thumbnails {
-    fn get(
+    pub fn get(
         &mut self,
         ctx: &egui::Context,
         app_texture: &bb_core::Texture,
@@ -50,6 +50,13 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
             if ui.small_button("Import…").clicked() {
                 app.import_texture_dialog();
             }
+            if ui
+                .small_button("+ New")
+                .on_hover_text("Create a blank texture")
+                .clicked()
+            {
+                app.new_texture();
+            }
         });
     });
     ui.separator();
@@ -66,13 +73,26 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     for texture in &textures {
         ui.horizontal(|ui| {
             let thumb = app.thumbnails.get(ui.ctx(), texture, dir.as_deref());
-            match &thumb {
-                Some((handle, _)) => {
-                    ui.add(egui::Image::new(handle).fit_to_exact_size(egui::vec2(40.0, 40.0)));
-                }
-                None => {
-                    ui.add_sized([40.0, 40.0], egui::Label::new("?"));
-                }
+            let active =
+                crate::uv_panel::active_texture(app).is_some_and(|t| t.uuid == texture.uuid);
+            let response = match &thumb {
+                Some((handle, _)) => ui.add(
+                    egui::Image::new(handle)
+                        .fit_to_exact_size(egui::vec2(40.0, 40.0))
+                        .sense(egui::Sense::click()),
+                ),
+                None => ui.add_sized([40.0, 40.0], egui::Button::new("?")),
+            };
+            if active {
+                ui.painter().rect_stroke(
+                    response.rect.expand(2.0),
+                    2.0,
+                    egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if response.on_hover_text("Show in the texture view").clicked() {
+                app.active_texture = Some(texture.uuid);
             }
             ui.vertical(|ui| {
                 ui.label(&texture.name);

@@ -2,6 +2,8 @@
 //! is [`bbmodel::BbModelCodec`], ported from `js/formats/bbmodel.js`.
 
 pub mod bbmodel;
+pub mod bedrock;
+pub mod java_block;
 
 use bb_core::Project;
 
