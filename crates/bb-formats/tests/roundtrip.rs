@@ -122,7 +122,17 @@ fn bedrock_keeps_unknown_elements_and_animations() {
         horn.faces[0].1.texture,
         FaceTexture::Texture(p.textures[0].uuid)
     );
-    assert!(p.extra["animations"].is_array());
+    assert_eq!(p.animations.len(), 1);
+    let anim = &p.animations[0];
+    assert_eq!(anim.name, "animation.robot.wave");
+    assert_eq!(anim.loop_mode, "loop");
+    let arm = p.groups.iter().find(|g| g.name == "rightArm").unwrap();
+    let kf = &anim.animator(arm.uuid).unwrap().keyframes[0];
+    assert_eq!(kf.channel, "rotation");
+    assert_eq!(
+        kf.data_points[0].values[2],
+        "math.sin(query.anim_time*360)*20"
+    );
     // Nested bones.
     let OutlinerNode::Group { children, .. } = &p.outliner[0] else {
         panic!()

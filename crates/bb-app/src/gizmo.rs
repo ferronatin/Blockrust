@@ -61,6 +61,8 @@ struct Drag {
     groups: Vec<Group>,
     /// Mesh edit mode: the vertices being transformed.
     vertices: Option<(Uuid, Vec<String>)>,
+    /// Animate mode: bone, keyframe channel and its value when the drag began.
+    anim: Option<(Uuid, &'static str, Vec3d)>,
     applied: f64,
 }
 
@@ -91,6 +93,12 @@ pub fn selection_bounds(app: &BlockrustApp) -> Option<([f32; 3], [f32; 3])> {
         max = max.max(w);
         any = true;
     };
+    if app.mode == crate::app::Mode::Animate {
+        let bone = crate::anim_panel::selected_bone(app)?;
+        let transforms = TransformCache::with_pose(&app.project, app.anim.pose.as_ref());
+        let p = transforms.group_matrix(bone).transform_point3(Vec3::ZERO);
+        return Some((p.into(), p.into()));
+    }
     let transforms = TransformCache::new(&app.project);
     if let Some(edit) = &app.mesh_edit {
         let mesh = app.project.element(edit.mesh).and_then(Element::as_mesh)?;
@@ -239,6 +247,16 @@ fn scale_along(points: &mut [(String, Vec3d)], keys: Option<&[String]>, axis: us
 fn apply(app: &mut BlockrustApp, drag: &Drag, amount: f64) {
     let axis = drag.axis;
     let tool = app.gizmo.tool;
+    if let Some((bone, channel, start)) = drag.anim {
+        let mut value = start;
+        value[axis] += if channel == "scale" {
+            amount * 0.1
+        } else {
+            amount
+        };
+        crate::anim_panel::set_gizmo_keyframe(app, bone, channel, value);
+        return;
+    }
     let java = app.project.rotates_cubes_like_java();
     let mut delta = [0.0; 3];
     delta[axis] = amount;
@@ -376,6 +394,19 @@ pub fn interact(
             Tool::Resize => "Resize",
             Tool::Rotate => "Rotate",
         };
+        let anim = if app.mode == crate::app::Mode::Animate {
+            let channel: &'static str = match app.gizmo.tool {
+                Tool::Rotate => "rotation",
+                Tool::Move => "position",
+                Tool::Resize => "scale",
+            };
+            crate::anim_panel::selected_bone(app).and_then(|bone| {
+                crate::anim_panel::begin_gizmo_keyframe(app, bone, channel)
+                    .map(|start| (bone, channel, start))
+            })
+        } else {
+            None
+        };
         let (elements, groups, vertices) = match &app.mesh_edit {
             Some(edit) => (
                 app.project
@@ -401,14 +432,16 @@ pub fn interact(
                 )
             }
         };
-        app.begin_edit(
-            label,
-            Aspects {
-                elements: elements.iter().map(Element::uuid).collect(),
-                groups: groups.iter().map(|g: &Group| g.uuid).collect(),
-                ..Default::default()
-            },
-        );
+        if anim.is_none() {
+            app.begin_edit(
+                label,
+                Aspects {
+                    elements: elements.iter().map(Element::uuid).collect(),
+                    groups: groups.iter().map(|g: &Group| g.uuid).collect(),
+                    ..Default::default()
+                },
+            );
+        }
         // Rotating by dragging: 0.6° per pixel feels like Blockbench.
         let units_per_px = if app.gizmo.tool == Tool::Rotate {
             0.6
@@ -423,6 +456,7 @@ pub fn interact(
             elements,
             groups,
             vertices,
+            anim,
             applied: 0.0,
         });
     }

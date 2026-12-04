@@ -399,6 +399,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "bb-anim"
+version = "0.1.0"
+dependencies = [
+ "bb-core",
+ "serde_json",
+]
+
+[[package]]
 name = "bb-core"
 version = "0.1.0"
 dependencies = [
@@ -513,6 +521,7 @@ name = "blockrust"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bb-anim",
  "bb-core",
  "bb-formats",
  "bb-history",

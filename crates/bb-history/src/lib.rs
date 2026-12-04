@@ -6,7 +6,7 @@
 
 use bb_core::outliner::OutlinerNode;
 use bb_core::project::{Meta, Resolution};
-use bb_core::{Element, Group, Project, Texture, Uuid};
+use bb_core::{Animation, Element, Group, Project, Texture, Uuid};
 
 /// The parts of a project an edit may change.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,6 +17,8 @@ pub struct Aspects {
     pub textures: bool,
     /// Name, meta and resolution.
     pub project: bool,
+    /// The animation list (keyframes, timing).
+    pub animations: bool,
 }
 
 impl Aspects {
@@ -63,6 +65,11 @@ impl Aspects {
         self
     }
 
+    pub fn with_animations(mut self) -> Self {
+        self.animations = true;
+        self
+    }
+
     fn merge(&mut self, other: &Aspects) {
         for u in &other.elements {
             if !self.elements.contains(u) {
@@ -77,6 +84,7 @@ impl Aspects {
         self.outliner |= other.outliner;
         self.textures |= other.textures;
         self.project |= other.project;
+        self.animations |= other.animations;
     }
 }
 
@@ -89,6 +97,7 @@ struct Snapshot {
     outliner: Option<Vec<OutlinerNode>>,
     textures: Option<Vec<Texture>>,
     project: Option<(String, Meta, Resolution)>,
+    animations: Option<Vec<Animation>>,
 }
 
 impl Snapshot {
@@ -127,6 +136,7 @@ impl Snapshot {
                     project.resolution,
                 )
             }),
+            animations: aspects.animations.then(|| project.animations.clone()),
         }
     }
 
@@ -143,6 +153,9 @@ impl Snapshot {
             project.name = name.clone();
             project.meta = meta.clone();
             project.resolution = *res;
+        }
+        if let Some(a) = &self.animations {
+            project.animations = a.clone();
         }
     }
 }
@@ -438,6 +451,26 @@ mod tests {
         h.undo(&mut p);
         assert!(!h.is_dirty());
         assert_eq!(p.element(id).unwrap().as_cube().unwrap().inflate, 2.0);
+    }
+
+    #[test]
+    fn undo_animation_edit() {
+        let (mut p, _) = project_with_cube();
+        let mut h = History::default();
+        h.edit(
+            &mut p,
+            "New Animation",
+            Aspects::default().with_animations(),
+            |p| {
+                p.animations.push(Animation::default());
+                ((), Aspects::default())
+            },
+        );
+        assert_eq!(p.animations.len(), 1);
+        h.undo(&mut p);
+        assert!(p.animations.is_empty());
+        h.redo(&mut p);
+        assert_eq!(p.animations.len(), 1);
     }
 
     #[test]

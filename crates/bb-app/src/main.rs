@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anim_panel;
 mod app;
 mod gizmo;
 mod outliner_panel;

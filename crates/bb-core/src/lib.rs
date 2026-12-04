@@ -6,6 +6,7 @@
 //! trip. Every struct keeps the fields it does not understand in an `extra`
 //! map, which is written back untouched.
 
+pub mod animation;
 pub mod element;
 pub mod group;
 pub mod mesh;
@@ -14,6 +15,7 @@ pub mod project;
 pub mod texture;
 pub mod transform;
 
+pub use animation::{Animation, Animator, BonePose, DataPoint, Interpolation, Keyframe, Pose};
 pub use element::{Cube, CubeFace, Element, FaceDirection, FaceTexture, OtherElement};
 pub use group::Group;
 pub use mesh::{Mesh, MeshFace};

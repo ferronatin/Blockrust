@@ -1,0 +1,11 @@
+[package]
+name = "bb-anim"
+description = "Blockrust animation: Molang interpreter, keyframe interpolation, poses and Bedrock animation export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bb-core.workspace = true
+serde_json.workspace = true

@@ -54,6 +54,8 @@ pub struct SceneOptions {
     pub show_grid: bool,
     /// Draws faces with marker colors instead of textures ("solid" view).
     pub solid: bool,
+    /// Animation pose applied to the bones.
+    pub pose: Option<bb_core::Pose>,
 }
 
 impl Default for SceneOptions {
@@ -63,6 +65,7 @@ impl Default for SceneOptions {
             mesh_edit: None,
             show_grid: true,
             solid: false,
+            pose: None,
         }
     }
 }
@@ -230,7 +233,7 @@ impl SceneMesh {
         // Collect quads per texture so each texture is bound once.
         let mut quads: Vec<(Option<Uuid>, [MeshVertex; 4])> =
             Vec::with_capacity(project.elements.len() * 6);
-        let transforms = TransformCache::new(project);
+        let transforms = TransformCache::with_pose(project, options.pose.as_ref());
         let selected: std::collections::HashSet<Uuid> = options.selected.iter().copied().collect();
         let mut tris: Vec<(Option<Uuid>, [MeshVertex; 3])> = Vec::new();
 

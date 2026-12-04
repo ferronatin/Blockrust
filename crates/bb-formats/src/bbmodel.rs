@@ -4,6 +4,7 @@
 //! Every object keeps unknown keys so that animations, meshes, collections and
 //! other data Blockrust does not edit yet survive a round trip.
 
+use bb_core::animation::{Animation, Animator, DataPoint, Interpolation, Keyframe};
 use bb_core::element::{Cube, CubeFace, Element, FaceDirection, FaceTexture, OtherElement};
 use bb_core::mesh::{Mesh, MeshFace};
 use bb_core::outliner::OutlinerNode;
@@ -190,8 +191,101 @@ pub fn parse(text: &str) -> Result<Project> {
         project.meta.format_version = FORMAT_VERSION.into();
     }
 
+    if let Some(Value::Array(list)) = take(&mut root, "animations") {
+        project.animations = list
+            .into_iter()
+            .filter_map(|a| match a {
+                Value::Object(o) => Some(parse_animation(o)),
+                _ => None,
+            })
+            .collect();
+    }
+
     project.extra = root;
     Ok(project)
+}
+
+fn parse_animation(mut obj: Map<String, Value>) -> Animation {
+    let mut animators = Vec::new();
+    if let Some(Value::Object(map)) = take(&mut obj, "animators") {
+        for (key, a) in map {
+            let Value::Object(mut ao) = a else { continue };
+            let keyframes = match take(&mut ao, "keyframes") {
+                Some(Value::Array(list)) => list
+                    .into_iter()
+                    .filter_map(|k| match k {
+                        Value::Object(ko) => Some(parse_keyframe(ko)),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            animators.push((
+                key,
+                Animator {
+                    name: str_of(take(&mut ao, "name").as_ref()).unwrap_or_default(),
+                    kind: str_of(take(&mut ao, "type").as_ref()).unwrap_or_else(|| "bone".into()),
+                    keyframes,
+                    extra: ao,
+                },
+            ));
+        }
+    }
+    Animation {
+        uuid: uuid_of(take(&mut obj, "uuid").as_ref()),
+        name: str_of(take(&mut obj, "name").as_ref()).unwrap_or_else(|| "animation".into()),
+        loop_mode: str_of(take(&mut obj, "loop").as_ref()).unwrap_or_else(|| "once".into()),
+        override_previous: bool_of(take(&mut obj, "override").as_ref(), false),
+        length: f64_of(take(&mut obj, "length").as_ref(), 0.0),
+        snapping: f64_of(take(&mut obj, "snapping").as_ref(), 24.0),
+        animators,
+        extra: obj,
+    }
+}
+
+fn parse_keyframe(mut obj: Map<String, Value>) -> Keyframe {
+    let data_points = match take(&mut obj, "data_points") {
+        Some(Value::Array(list)) => list
+            .into_iter()
+            .filter_map(|d| {
+                let Value::Object(mut dobj) = d else {
+                    return None;
+                };
+                let mut values: [String; 3] = Default::default();
+                let mut numeric = [false; 3];
+                for (i, axis) in ["x", "y", "z"].into_iter().enumerate() {
+                    match take(&mut dobj, axis) {
+                        Some(Value::String(s)) => values[i] = s,
+                        Some(Value::Number(n)) => {
+                            values[i] = n.to_string();
+                            numeric[i] = true;
+                        }
+                        Some(other) => {
+                            // Not a transform value (effects): keep as-is.
+                            dobj.insert(axis.into(), other);
+                        }
+                        None => {}
+                    }
+                }
+                Some(DataPoint {
+                    values,
+                    numeric,
+                    extra: dobj,
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Keyframe {
+        uuid: uuid_of(take(&mut obj, "uuid").as_ref()),
+        channel: str_of(take(&mut obj, "channel").as_ref()).unwrap_or_else(|| "rotation".into()),
+        time: f64_of(take(&mut obj, "time").as_ref(), 0.0),
+        interpolation: Interpolation::from_name(
+            &str_of(take(&mut obj, "interpolation").as_ref()).unwrap_or_default(),
+        ),
+        data_points,
+        extra: obj,
+    }
 }
 
 fn parse_texture(mut obj: Map<String, Value>) -> Texture {
@@ -538,7 +632,12 @@ pub fn to_value(project: &Project) -> Value {
     );
 
     for key in TRAILING_KEYS {
-        if let Some(v) = project.extra.get(*key) {
+        if *key == "animations" && !project.animations.is_empty() {
+            root.insert(
+                "animations".into(),
+                Value::Array(project.animations.iter().map(animation_value).collect()),
+            );
+        } else if let Some(v) = project.extra.get(*key) {
             root.insert((*key).into(), v.clone());
         }
     }
@@ -675,6 +774,61 @@ fn mesh_value(m: &Mesh, tex_index: &impl Fn(Uuid) -> Option<usize>) -> Value {
     o.insert("faces".into(), Value::Object(faces));
     o.insert("type".into(), json!("mesh"));
     o.insert("uuid".into(), json!(m.uuid.to_string()));
+    Value::Object(o)
+}
+
+fn animation_value(a: &Animation) -> Value {
+    let mut o = Map::new();
+    o.insert("uuid".into(), json!(a.uuid.to_string()));
+    o.insert("name".into(), json!(a.name));
+    o.insert("loop".into(), json!(a.loop_mode));
+    o.insert("override".into(), json!(a.override_previous));
+    o.insert("length".into(), num(a.length));
+    o.insert("snapping".into(), num(a.snapping));
+    extend(&mut o, &a.extra);
+    let mut animators = Map::new();
+    for (key, an) in &a.animators {
+        let mut ao = Map::new();
+        ao.insert("name".into(), json!(an.name));
+        ao.insert("type".into(), json!(an.kind));
+        extend(&mut ao, &an.extra);
+        ao.insert(
+            "keyframes".into(),
+            Value::Array(an.keyframes.iter().map(keyframe_value).collect()),
+        );
+        animators.insert(key.clone(), Value::Object(ao));
+    }
+    o.insert("animators".into(), Value::Object(animators));
+    Value::Object(o)
+}
+
+fn keyframe_value(k: &Keyframe) -> Value {
+    let mut o = Map::new();
+    o.insert("channel".into(), json!(k.channel));
+    let points: Vec<Value> = k
+        .data_points
+        .iter()
+        .map(|d| {
+            let mut p = Map::new();
+            for (i, axis) in ["x", "y", "z"].into_iter().enumerate() {
+                if d.values[i].is_empty() && !k.is_transform() {
+                    continue;
+                }
+                let value = match d.values[i].parse::<f64>() {
+                    Ok(n) if d.numeric[i] => num(n),
+                    _ => json!(d.values[i]),
+                };
+                p.insert(axis.into(), value);
+            }
+            extend(&mut p, &d.extra);
+            Value::Object(p)
+        })
+        .collect();
+    o.insert("data_points".into(), Value::Array(points));
+    o.insert("uuid".into(), json!(k.uuid.to_string()));
+    o.insert("time".into(), num(k.time));
+    extend(&mut o, &k.extra);
+    o.insert("interpolation".into(), json!(k.interpolation.name()));
     Value::Object(o)
 }
 

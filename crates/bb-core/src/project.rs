@@ -48,6 +48,7 @@ pub struct Project {
     pub groups: Vec<Group>,
     pub outliner: Vec<OutlinerNode>,
     pub textures: Vec<Texture>,
+    pub animations: Vec<crate::Animation>,
     /// Top-level keys Blockrust does not handle yet (animations, collections,
     /// display settings, ...). Written back unchanged.
     pub extra: Extra,

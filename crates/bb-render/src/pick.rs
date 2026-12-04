@@ -185,6 +185,42 @@ pub fn pick_mesh_face(
     best
 }
 
+/// The nearest visible element (cube or mesh) hit by the ray, with bones
+/// posed by `pose` (animation mode).
+pub fn pick_element_posed(
+    project: &Project,
+    pose: Option<&bb_core::Pose>,
+    origin: Vec3,
+    dir: Vec3,
+) -> Option<(Uuid, f32)> {
+    let transforms = TransformCache::with_pose(project, pose);
+    let mut best = pick_cube_with(project, &transforms, origin, dir);
+    for element in &project.elements {
+        let Some(mesh) = element.as_mesh() else {
+            continue;
+        };
+        if !mesh.visibility || !transforms.parents_visible(mesh.uuid) {
+            continue;
+        }
+        let m = transforms.mesh_matrix(mesh);
+        let world = |k: &str| {
+            let p = mesh.vertex(k).unwrap_or_default();
+            m.transform_point3(Vec3::new(p.x as f32, p.y as f32, p.z as f32))
+        };
+        for (_, face) in &mesh.faces {
+            for tri in mesh.triangles(face) {
+                if let Some(t) =
+                    ray_triangle(origin, dir, world(tri[0]), world(tri[1]), world(tri[2]))
+                    && best.is_none_or(|(_, b)| t < b)
+                {
+                    best = Some((mesh.uuid, t));
+                }
+            }
+        }
+    }
+    best
+}
+
 /// The nearest visible element (cube or mesh) hit by the ray.
 pub fn pick_element(project: &Project, origin: Vec3, dir: Vec3) -> Option<(Uuid, f32)> {
     let mut best = pick_cube(project, origin, dir);
@@ -206,8 +242,16 @@ pub fn pick_element(project: &Project, origin: Vec3, dir: Vec3) -> Option<(Uuid,
 
 /// The nearest visible cube hit by the ray, with the hit distance.
 pub fn pick_cube(project: &Project, origin: Vec3, dir: Vec3) -> Option<(Uuid, f32)> {
+    pick_cube_with(project, &TransformCache::new(project), origin, dir)
+}
+
+fn pick_cube_with(
+    project: &Project,
+    transforms: &TransformCache,
+    origin: Vec3,
+    dir: Vec3,
+) -> Option<(Uuid, f32)> {
     let mut best: Option<(Uuid, f32)> = None;
-    let transforms = TransformCache::new(project);
     for element in &project.elements {
         let Some(cube) = element.as_cube() else {
             continue;

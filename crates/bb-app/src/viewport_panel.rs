@@ -20,6 +20,12 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         return;
     };
 
+    app.anim.pose = if app.mode == Mode::Animate {
+        crate::anim_panel::current_pose(app)
+    } else {
+        None
+    };
+
     // --- tools first: they may claim the pointer ---
     let gizmo_owns_pointer = match app.mode {
         Mode::Paint => crate::paint::viewport_interact(app, ui, &response, rect),
@@ -60,6 +66,18 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
         if app.mesh_edit.is_some() {
             mesh_edit_click(app, rect, pos, origin, dir, additive);
+        } else if app.mode == Mode::Animate {
+            // Animate mode selects bones: clicking a cube selects its group.
+            let hit = bb_render::pick::pick_element_posed(
+                &app.project,
+                app.anim.pose.as_ref(),
+                origin,
+                dir,
+            );
+            match hit.map(|(id, _)| app.project.parent_of(id).unwrap_or(id)) {
+                Some(id) => app.select(id, false),
+                None => app.clear_selection(),
+            }
         } else {
             match bb_render::pick::pick_element(&app.project, origin, dir) {
                 Some((id, _)) => app.select(id, additive),
@@ -86,6 +104,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
             }),
         show_grid: app.show_grid,
         solid: app.solid_view,
+        pose: app.anim.pose.clone(),
     });
     let viewport = app
         .viewport

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/bb-anim",
     "crates/bb-core",
     "crates/bb-formats",
     "crates/bb-history",
@@ -17,6 +18,7 @@ repository = "https://github.com/ferronatin/Blockrust"
 rust-version = "1.88"
 
 [workspace.dependencies]
+bb-anim = { path = "crates/bb-anim" }
 bb-core = { path = "crates/bb-core" }
 bb-formats = { path = "crates/bb-formats" }
 bb-history = { path = "crates/bb-history" }

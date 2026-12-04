@@ -77,6 +77,7 @@ pub struct BlockrustApp {
     /// Texture chosen in the textures panel (used by the UV editor and painting).
     pub active_texture: Option<Uuid>,
     pub paint: crate::paint::PaintState,
+    pub anim: crate::anim_panel::AnimState,
     pub thumbnails: Thumbnails,
     /// Label of the edit currently being recorded by drag values and text fields.
     pub edit_label: String,
@@ -110,6 +111,7 @@ impl BlockrustApp {
             uv_view: Default::default(),
             active_texture: None,
             paint: Default::default(),
+            anim: Default::default(),
             thumbnails: Thumbnails::default(),
             edit_label: String::new(),
             pending: None,
@@ -200,6 +202,7 @@ impl BlockrustApp {
 
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
+        self.anim.playing = false;
         self.mesh_edit = None;
         self.gizmo.cancel();
         self.changed();
@@ -728,6 +731,7 @@ impl BlockrustApp {
         self.thumbnails = Thumbnails::default();
         self.active_texture = None;
         self.paint.reset_canvases();
+        self.anim.reset();
         self.textures_changed();
     }
 
@@ -743,6 +747,11 @@ impl BlockrustApp {
                 "Bedrock geometry",
                 "geo.json",
                 bb_formats::bedrock::compile(&self.project),
+            ),
+            "bedrock_animation" => (
+                "Bedrock animation",
+                "animation.json",
+                bb_anim::bedrock::compile(&self.project),
             ),
             _ => return,
         };
@@ -1014,6 +1023,15 @@ impl BlockrustApp {
                 self.select_all();
             }
         }
+        if self.mode == Mode::Animate && shortcut(Modifiers::NONE, Key::Space) {
+            crate::anim_panel::toggle_play(self);
+        }
+        if self.mode == Mode::Animate
+            && !self.anim.selected_keyframes.is_empty()
+            && (shortcut(Modifiers::NONE, Key::Delete) || shortcut(Modifiers::NONE, Key::Backspace))
+        {
+            crate::anim_panel::delete_selected_keyframes(self);
+        }
         if shortcut(Modifiers::NONE, Key::Delete) || shortcut(Modifiers::NONE, Key::Backspace) {
             if self.mesh_edit.is_some() {
                 self.delete_mesh_selection();
@@ -1027,7 +1045,7 @@ impl BlockrustApp {
         if shortcut(Modifiers::SHIFT, Key::E) {
             self.extrude_selected_faces();
         }
-        if self.mode == Mode::Edit {
+        if self.mode != Mode::Paint {
             if shortcut(Modifiers::NONE, Key::V) {
                 self.gizmo.tool = crate::gizmo::Tool::Move;
             }
@@ -1115,6 +1133,13 @@ impl BlockrustApp {
                     if ui.button("Bedrock Geometry (.geo.json)…").clicked() {
                         ui.close();
                         self.export("bedrock");
+                    }
+                    if ui
+                        .add_enabled(!self.project.animations.is_empty(), egui::Button::new("Bedrock Animations (.animation.json)…"))
+                        .clicked()
+                    {
+                        ui.close();
+                        self.export("bedrock_animation");
                     }
                 });
                 if ui.button("Import Texture…").clicked() {
@@ -1257,7 +1282,7 @@ impl BlockrustApp {
                     }
                 }
                 ui.separator();
-                if self.mode == Mode::Edit {
+                if self.mode != Mode::Paint {
                     for tool in [crate::gizmo::Tool::Rotate, crate::gizmo::Tool::Resize, crate::gizmo::Tool::Move] {
                         let name = tool.label().split(' ').next().unwrap_or_default();
                         if ui.selectable_label(self.gizmo.tool == tool, name).on_hover_text(tool.label()).clicked() {
@@ -1359,6 +1384,16 @@ impl eframe::App for BlockrustApp {
 
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
+        if self.mode == Mode::Animate {
+            crate::anim_panel::tick(self, &ctx);
+            egui::Panel::bottom("timeline")
+                .resizable(true)
+                .default_size(230.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| crate::anim_panel::timeline(self, ui));
+                });
+        }
         if self.show_uv_editor && self.mode != Mode::Animate {
             egui::Panel::bottom("uv_editor")
                 .resizable(true)
@@ -1378,10 +1413,10 @@ impl eframe::App for BlockrustApp {
             .default_size(280.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    if self.mode == Mode::Paint {
-                        crate::paint::layers_panel(self, ui);
-                    } else {
-                        crate::properties_panel::show(self, ui);
+                    match self.mode {
+                        Mode::Paint => crate::paint::layers_panel(self, ui),
+                        Mode::Animate => crate::anim_panel::properties(self, ui),
+                        Mode::Edit => crate::properties_panel::show(self, ui),
                     }
                     ui.add_space(12.0);
                     crate::textures_panel::show(self, ui);
