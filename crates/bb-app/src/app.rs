@@ -1324,7 +1324,7 @@ impl BlockrustApp {
             });
             ui.menu_button("Mesh", |ui| {
                 ui.menu_button("Add Mesh", |ui| {
-                    for (label, prim) in [("Cube", Primitive::Cube), ("Plane", Primitive::Plane), ("Cylinder", Primitive::Cylinder)] {
+                    for (label, prim) in [("Cube", Primitive::Cube), ("Plane", Primitive::Plane), ("Cylinder", Primitive::Cylinder), ("Sphere (low-poly)", Primitive::Sphere), ("Cone", Primitive::Cone)] {
                         if ui.button(label).clicked() {
                             self.add_mesh(prim);
                             ui.close();
