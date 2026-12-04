@@ -1,0 +1,58 @@
+name: Release
+
+# Builds Blockrust and blockrust-mcp for Windows, Linux and macOS.
+# Every run uploads the packages as artifacts; pushing a tag like v0.2.0
+# also publishes them on a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, ext: ".exe" }
+          - { name: linux-x64, os: ubuntu-latest, ext: "" }
+          - { name: macos-arm64, os: macos-latest, ext: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev
+      - run: cargo build --release -p blockrust -p bb-mcp
+      - name: Package
+        shell: bash
+        run: |
+          dir="Blockrust-${{ matrix.name }}"
+          mkdir -p "$dir"
+          cp "target/release/blockrust${{ matrix.ext }}" "target/release/blockrust-mcp${{ matrix.ext }}" "$dir/"
+          cp -r skills "$dir/"
+          cp README.md LICENSE* "$dir/" 2>/dev/null || true
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$dir.zip" "$dir" > /dev/null
+          else
+            zip -qr "$dir.zip" "$dir"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blockrust-${{ matrix.name }}
+          path: Blockrust-${{ matrix.name }}.zip
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Blockrust-${{ matrix.name }}.zip
+          generate_release_notes: true

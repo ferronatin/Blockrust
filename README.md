@@ -163,6 +163,14 @@ funcionam também em servidores sem tela.
 
 ## Compilar e rodar
 
+**Windows:** baixe `Blockrust-windows-x64.zip` na página de
+[Releases](https://github.com/ferronatin/Blockrust/releases) (ou nos artefatos da action
+*Release*), extraia e rode `blockrust.exe`. O `blockrust-mcp.exe` é o servidor para o Claude e o
+ChatGPT. Para gerar os `.exe` a partir do Linux:
+`rustup target add x86_64-pc-windows-gnu && cargo build --release --target x86_64-pc-windows-gnu -p blockrust -p bb-mcp`
+(precisa do `mingw-w64`).
+
+
 Precisa do Rust estável (1.88 ou mais novo).
 
 ```sh
