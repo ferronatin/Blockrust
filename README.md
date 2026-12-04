@@ -1,6 +1,6 @@
 # Blockrust
 
-Editor de modelos 3D em blocos (estilo Minecraft) escrito em Rust: uma reescrita nativa do
+Editor de modelos 3D em blocos (estilo Minecraft) escrito em Rust: uma reescrita nativa d
 [Blockbench](https://github.com/JannisX11/blockbench) com foco em velocidade.
 Usa [egui](https://github.com/emilk/egui) para a interface e [wgpu](https://wgpu.rs) para o
 viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
