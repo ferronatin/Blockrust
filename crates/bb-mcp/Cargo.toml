@@ -1,0 +1,24 @@
+[package]
+name = "bb-mcp"
+description = "Blockrust MCP server and CLI: build beautiful low-poly 3D models and animations from a declarative spec (for Claude, ChatGPT and other MCP clients)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "blockrust-mcp"
+path = "src/main.rs"
+
+[dependencies]
+bb-anim.workspace = true
+bb-core.workspace = true
+bb-formats.workspace = true
+bb-render.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+image.workspace = true
+glam.workspace = true
+tiny_http = "0.12"
+# Backends for headless previews (Vulkan/Metal/DX12 GPUs, GL incl. software llvmpipe).
+wgpu = { version = "30", features = ["gles", "vulkan", "metal", "dx12"] }

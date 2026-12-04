@@ -56,3 +56,47 @@ pub fn render_project(
         .read_pixels(&device, &queue)
         .ok_or_else(|| "readback failed".into())
 }
+
+/// A device kept between renders (creating one takes much longer than a
+/// render), e.g. for a server that renders previews on request.
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    viewport: Viewport,
+    pub adapter: String,
+}
+
+impl Renderer {
+    pub fn new() -> Result<Renderer, String> {
+        let (device, queue, adapter) = device()?;
+        let viewport = Viewport::new(&device, &queue);
+        Ok(Renderer {
+            device,
+            queue,
+            viewport,
+            adapter,
+        })
+    }
+
+    /// Renders `project` (optionally posed by an animation) to an image.
+    pub fn render(
+        &mut self,
+        project: &Project,
+        project_dir: Option<&Path>,
+        size: [u32; 2],
+        camera: &OrbitCamera,
+        options: &SceneOptions,
+    ) -> Result<image::RgbaImage, String> {
+        self.viewport
+            .sync_textures(&self.device, &self.queue, project, project_dir);
+        let viewport = &self.viewport;
+        let scene = SceneMesh::build(project, options, &|u| viewport.image_size(u));
+        self.viewport
+            .upload_scene(&self.device, &self.queue, &scene);
+        self.viewport
+            .render(&self.device, &self.queue, size, camera);
+        self.viewport
+            .read_pixels(&self.device, &self.queue)
+            .ok_or_else(|| "readback failed".into())
+    }
+}

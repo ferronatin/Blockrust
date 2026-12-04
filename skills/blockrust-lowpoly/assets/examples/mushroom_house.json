@@ -1,0 +1,562 @@
+{
+  "name": "Mushroom House",
+  "description": "A cozy fairy mushroom cottage: spotted cap roof, round door and windows, chimney with smoke puffs, lantern; smoke and lantern loops.",
+  "seed": 21,
+  "palette": {
+    "cap": "#d9483b",
+    "spot": "#fbf3e4",
+    "stem": "#efe0c2",
+    "wood": "#8a5a3b",
+    "glow": "#ffd36e",
+    "grass": "#79b35a",
+    "stone": "#9a9aa6",
+    "smoke": "#e6e9ef"
+  },
+  "parts": [
+    {
+      "name": "ground",
+      "pivot": [
+        0,
+        1.8,
+        0
+      ],
+      "shapes": [
+        {
+          "type": "cylinder",
+          "base": [
+            0,
+            0.8,
+            0
+          ],
+          "radius": 17,
+          "height": 1.6,
+          "sides": 9,
+          "color": "grass",
+          "jitter": 0.35
+        },
+        {
+          "type": "box",
+          "center": [
+            0,
+            2.5,
+            -12
+          ],
+          "size": [
+            3,
+            0.4,
+            2.2
+          ],
+          "color": "stone",
+          "rotation": [
+            0,
+            12,
+            0
+          ]
+        },
+        {
+          "type": "box",
+          "center": [
+            1.2,
+            2.5,
+            -15
+          ],
+          "size": [
+            2.6,
+            0.4,
+            2
+          ],
+          "color": "stone",
+          "rotation": [
+            0,
+            -8,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stem",
+      "parent": "ground",
+      "pivot": [
+        0,
+        1.8,
+        0
+      ],
+      "shapes": [
+        {
+          "type": "cylinder",
+          "base": [
+            0,
+            2.3,
+            0
+          ],
+          "radius": 7.5,
+          "height": 14,
+          "sides": 9,
+          "taper": 0.82,
+          "color": "stem"
+        },
+        {
+          "type": "cylinder",
+          "base": [
+            0,
+            2.4,
+            -6.9
+          ],
+          "radius": 2.4,
+          "height": 0.6,
+          "sides": 10,
+          "rotation": [
+            -90,
+            0,
+            0
+          ],
+          "color": "wood",
+          "shading": "flat"
+        },
+        {
+          "type": "box",
+          "center": [
+            0,
+            5.2,
+            -7.3
+          ],
+          "size": [
+            4.2,
+            5.6,
+            0.6
+          ],
+          "color": "wood"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            0,
+            8.0,
+            -7.3
+          ],
+          "size": [
+            4.2,
+            2.6,
+            0.6
+          ],
+          "subdivisions": 0,
+          "color": "wood"
+        },
+        {
+          "type": "box",
+          "center": [
+            1.3,
+            5.2,
+            -7.7
+          ],
+          "size": [
+            0.5,
+            0.5,
+            0.4
+          ],
+          "color": "glow",
+          "shading": "flat"
+        },
+        {
+          "type": "box",
+          "center": [
+            4.8,
+            10.8,
+            -5.2
+          ],
+          "size": [
+            2.4,
+            2.4,
+            0.5
+          ],
+          "rotation": [
+            0,
+            -40,
+            0
+          ],
+          "color": "glow",
+          "shading": "flat",
+          "mirror_x": true
+        },
+        {
+          "type": "box",
+          "center": [
+            4.8,
+            10.8,
+            -5.2
+          ],
+          "size": [
+            3,
+            0.4,
+            0.7
+          ],
+          "rotation": [
+            0,
+            -40,
+            0
+          ],
+          "color": "wood",
+          "mirror_x": true
+        }
+      ]
+    },
+    {
+      "name": "roof",
+      "parent": "stem",
+      "pivot": [
+        0,
+        15.8,
+        0
+      ],
+      "rotation": [
+        -4,
+        0,
+        5
+      ],
+      "shapes": [
+        {
+          "type": "sphere",
+          "center": [
+            0,
+            18.3,
+            0
+          ],
+          "size": [
+            26,
+            13,
+            25
+          ],
+          "subdivisions": 1,
+          "color": "cap"
+        },
+        {
+          "type": "cylinder",
+          "base": [
+            0,
+            15.0,
+            0
+          ],
+          "radius": 12.3,
+          "height": 1.2,
+          "sides": 12,
+          "color": "stem",
+          "shading": "flat"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            5,
+            23.2,
+            -4
+          ],
+          "size": [
+            3.6,
+            1.4,
+            3.4
+          ],
+          "subdivisions": 0,
+          "color": "spot",
+          "shading": "flat"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            -6.5,
+            22.0,
+            -2.5
+          ],
+          "size": [
+            3,
+            1.4,
+            3
+          ],
+          "subdivisions": 0,
+          "color": "spot",
+          "shading": "flat"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            -1,
+            24.4,
+            3.5
+          ],
+          "size": [
+            4,
+            1.4,
+            3.6
+          ],
+          "subdivisions": 0,
+          "color": "spot",
+          "shading": "flat"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            8.5,
+            20.4,
+            3
+          ],
+          "size": [
+            2.6,
+            1.4,
+            2.6
+          ],
+          "subdivisions": 0,
+          "color": "spot",
+          "shading": "flat"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            -3,
+            21.0,
+            -8.6
+          ],
+          "size": [
+            2.6,
+            1.4,
+            2.2
+          ],
+          "subdivisions": 0,
+          "color": "spot",
+          "shading": "flat"
+        }
+      ]
+    },
+    {
+      "name": "chimney",
+      "parent": "roof",
+      "pivot": [
+        5.5,
+        21.8,
+        5
+      ],
+      "shapes": [
+        {
+          "type": "box",
+          "center": [
+            5.5,
+            24.3,
+            5
+          ],
+          "size": [
+            2.6,
+            5,
+            2.6
+          ],
+          "color": "stone",
+          "rotation": [
+            0,
+            15,
+            8
+          ]
+        },
+        {
+          "type": "box",
+          "center": [
+            5.85,
+            27.0,
+            5
+          ],
+          "size": [
+            3.2,
+            0.8,
+            3.2
+          ],
+          "color": "stone",
+          "rotation": [
+            0,
+            15,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "name": "smoke",
+      "parent": "chimney",
+      "pivot": [
+        6.2,
+        28.8,
+        5
+      ],
+      "shapes": [
+        {
+          "type": "sphere",
+          "center": [
+            6.3,
+            29.4,
+            5
+          ],
+          "radius": 1.3,
+          "subdivisions": 0,
+          "color": "smoke",
+          "shading": "facets"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            7.3,
+            31.6,
+            5.4
+          ],
+          "radius": 1.7,
+          "subdivisions": 0,
+          "color": "smoke",
+          "shading": "facets"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            6.6,
+            34.3,
+            4.6
+          ],
+          "radius": 2.1,
+          "subdivisions": 0,
+          "color": "smoke",
+          "shading": "facets"
+        }
+      ]
+    },
+    {
+      "name": "lantern",
+      "parent": "ground",
+      "pivot": [
+        -9,
+        10.8,
+        -8
+      ],
+      "shapes": [
+        {
+          "type": "cylinder",
+          "base": [
+            -9,
+            2.3,
+            -8
+          ],
+          "radius": 0.4,
+          "height": 9,
+          "sides": 5,
+          "color": "wood"
+        },
+        {
+          "type": "box",
+          "center": [
+            -9,
+            9.4,
+            -8
+          ],
+          "size": [
+            1.8,
+            2,
+            1.8
+          ],
+          "color": "glow",
+          "shading": "flat"
+        },
+        {
+          "type": "pyramid",
+          "base": [
+            -9,
+            10.4,
+            -8
+          ],
+          "radius": 1.7,
+          "height": 1.2,
+          "color": "wood"
+        }
+      ]
+    }
+  ],
+  "animations": [
+    {
+      "name": "idle",
+      "length": 3,
+      "loop": true,
+      "bones": {
+        "smoke": {
+          "position": {
+            "0": [
+              0,
+              -0.5,
+              0
+            ],
+            "1.5": [
+              0.6,
+              0.8,
+              0
+            ],
+            "3": [
+              0,
+              -0.5,
+              0
+            ]
+          },
+          "scale": {
+            "0": [
+              0.9,
+              0.9,
+              0.9
+            ],
+            "1.5": [
+              1.12,
+              1.12,
+              1.12
+            ],
+            "3": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        "lantern": {
+          "scale": {
+            "0": [
+              1,
+              1,
+              1
+            ],
+            "0.4": [
+              1,
+              1.02,
+              1
+            ],
+            "1.1": [
+              1,
+              0.99,
+              1
+            ],
+            "3": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "roof": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "1.5": [
+              0.6,
+              0,
+              -0.6
+            ],
+            "3": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
