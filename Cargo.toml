@@ -8,6 +8,7 @@ members = [
     "crates/bb-render",
     "crates/bb-texture",
     "crates/bb-app",
+    "crates/bb-mcp",
 ]
 
 [workspace.package]
@@ -24,6 +25,7 @@ bb-formats = { path = "crates/bb-formats" }
 bb-history = { path = "crates/bb-history" }
 bb-render = { path = "crates/bb-render" }
 bb-texture = { path = "crates/bb-texture" }
+bb-mcp = { path = "crates/bb-mcp" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

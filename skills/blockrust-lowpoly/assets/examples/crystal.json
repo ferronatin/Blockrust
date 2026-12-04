@@ -1,0 +1,43 @@
+{
+  "name": "Crystal",
+  "description": "A floating magic crystal cluster with faceted shading, orbiting shards and a hover/spin loop.",
+  "shading": "facets",
+  "seed": 5,
+  "palette": {
+    "gem": "#7b5cff",
+    "gem_light": "#b49bff",
+    "core": "#4ee6d9",
+    "stone": "#54506b",
+    "rune": "#ffd36e"
+  },
+  "parts": [
+    {"name": "pedestal", "pivot": [0, 0, 0], "shapes": [
+      {"type": "cylinder", "base": [0, 0, 0], "radius": 6, "height": 2, "sides": 6, "color": "stone", "shading": "gradient"},
+      {"type": "cylinder", "base": [0, 2, 0], "radius": 4.6, "height": 1.2, "sides": 6, "taper": 0.85, "color": "stone", "shading": "gradient", "rotation": [0, 30, 0]},
+      {"type": "box", "center": [0, 1.1, -5.15], "size": [2.2, 0.8, 0.3], "color": "rune", "shading": "flat"}
+    ]},
+    {"name": "crystal", "parent": "pedestal", "pivot": [0, 11, 0], "shapes": [
+      {"type": "cone", "base": [0, 10, 0], "radius": 3, "height": 9, "sides": 6, "color": "gem"},
+      {"type": "cone", "base": [0, 10, 0], "radius": 3, "height": -5, "sides": 6, "color": "gem"},
+      {"type": "cone", "base": [2.6, 8.2, 0.8], "radius": 1.4, "height": 5.5, "sides": 5, "rotation": [10, 0, -28], "color": "gem_light"},
+      {"type": "cone", "base": [2.6, 8.2, 0.8], "radius": 1.4, "height": -2.5, "sides": 5, "rotation": [10, 0, -28], "color": "gem_light"},
+      {"type": "cone", "base": [-2.3, 8.6, -1], "radius": 1.2, "height": 4.5, "sides": 5, "rotation": [-12, 0, 30], "color": "gem_light"},
+      {"type": "cone", "base": [-2.3, 8.6, -1], "radius": 1.2, "height": -2, "sides": 5, "rotation": [-12, 0, 30], "color": "gem_light"},
+      {"type": "sphere", "center": [0, 11, 0], "radius": 1.6, "subdivisions": 0, "color": "core", "shading": "flat"}
+    ]},
+    {"name": "orbit", "parent": "pedestal", "pivot": [0, 11, 0], "shapes": [
+      {"type": "sphere", "center": [6.5, 12, 0], "radius": 0.9, "subdivisions": 0, "color": "core"},
+      {"type": "sphere", "center": [-3.2, 9.5, 5.6], "radius": 0.7, "subdivisions": 0, "color": "gem_light"},
+      {"type": "sphere", "center": [-3.2, 13.5, -5.6], "radius": 0.6, "subdivisions": 0, "color": "rune"}
+    ]}
+  ],
+  "animations": [
+    {"name": "hover", "length": 4, "loop": true, "bones": {
+      "crystal": {
+        "position": {"0": [0, 0, 0], "2": [0, 1.2, 0], "4": [0, 0, 0]},
+        "rotation": {"0": [0, 0, 0], "4": [0, 360, 0]}
+      },
+      "orbit": {"rotation": {"0": {"value": [0, 0, 0], "interpolation": "linear"}, "4": {"value": [0, -360, 0], "interpolation": "linear"}}}
+    }}
+  ]
+}

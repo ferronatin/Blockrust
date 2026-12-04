@@ -7,9 +7,61 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 
 ![Blockrust editando um modelo Java Block](docs/screenshot.png)
 
-> **Status: fases 0 a 4 do plano.** Modelagem com cubos e malhas, editor de UV, pintura de
-> texturas com camadas, animação com keyframes e Molang, e import/export Java Block e Bedrock.
-> Ainda faltam IK, controladores de animação, glTF/OBJ/FBX e plugins. Veja o [roadmap](#roadmap).
+> **Status: fases 0 a 4 do plano completas**, mais um **servidor MCP e uma Skill** para criar
+> modelos low-poly animados com o Claude e o ChatGPT. Modelagem com cubos e malhas, editor de
+> UV, pintura com camadas, animação com editor de curvas, IK, controladores e efeitos, e
+> import/export Java Block, Bedrock e OBJ. Faltam glTF/FBX e plugins. Veja o [roadmap](#roadmap).
+
+## Modelos low-poly com IA (MCP + Skill)
+
+![Exemplos gerados pelo servidor MCP: raposa, pinguim, pinheiro, casa-cogumelo e cristal](docs/mcp-examples.png)
+
+O `blockrust-mcp` deixa o Claude, o ChatGPT e outros clientes MCP criarem modelos 3D low-poly
+animados ("4D": 3D + animação). O agente descreve o modelo numa spec JSON (partes → formas →
+cores da paleta → animações), o servidor monta um `.bbmodel` com ossos, textura de paleta com
+sombras matizadas e animações, e devolve uma **imagem de prévia** a cada passo para o agente
+corrigir o que vê. A Skill `blockrust-lowpoly` ensina a direção de arte (silhueta, proporções,
+paleta, pivôs, animação com peso) e o fluxo de trabalho.
+
+**Ferramentas:** `get_guide`, `list_examples`, `get_example`, `build_model`, `edit_model`,
+`get_model`, `render_preview` (vistas e quadros de animação), `save_model`, `open_model`,
+`export_model` (bbmodel, OBJ+MTL+PNG, Bedrock geometry/animation, PNG) e `open_in_app` (abre no
+Blockrust, que recarrega o arquivo ao vivo a cada edição). Também há um prompt `lowpoly_model`
+e recursos com o guia e os exemplos.
+
+```sh
+cargo build --release -p bb-mcp -p blockrust   # gera target/release/blockrust-mcp e blockrust
+```
+
+**Claude Desktop** (`claude_desktop_config.json`) ou **Claude Code** (`claude mcp add blockrust -- /caminho/blockrust-mcp --workdir ~/Modelos`):
+
+```json
+{"mcpServers": {"blockrust": {"command": "/caminho/para/blockrust-mcp", "args": ["--workdir", "/home/voce/Modelos"]}}}
+```
+
+**ChatGPT** (modo desenvolvedor, Configurações → Apps e conectores → Avançado): o ChatGPT só
+acessa servidores remotos por HTTPS, então rode o modo HTTP e exponha com um túnel:
+
+```sh
+blockrust-mcp --http 127.0.0.1:8848 --workdir ~/Modelos --token SEGREDO
+ngrok http 8848        # ou: cloudflared tunnel --url http://127.0.0.1:8848
+```
+
+Crie o conector com a URL `https://<seu-túnel>/mcp`. Os arquivos ficam salvos no computador que
+roda o servidor. Sem `--token` qualquer pessoa com a URL do túnel pode usar o servidor.
+
+**Skill:** a pasta [`skills/blockrust-lowpoly`](skills/blockrust-lowpoly) segue o padrão Agent
+Skills (SKILL.md + referências + exemplos + `agents/openai.yaml`) e funciona no Claude, no
+ChatGPT/Codex e em outros agentes. Sem MCP, a Skill usa a linha de comando:
+
+```sh
+blockrust-mcp build spec.json raposa.bbmodel --png previa.png --obj raposa.obj
+blockrust-mcp render raposa.bbmodel andar.png --view left --animation walk --times 0,0.2,0.4,0.6
+blockrust-mcp example fox      # imprime uma spec de exemplo
+```
+
+As prévias usam a GPU quando existe e um rasterizador por software (llvmpipe) quando não, então
+funcionam também em servidores sem tela.
 
 | Malhas | Pintura | Animação |
 | --- | --- | --- |
@@ -21,14 +73,19 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 
 - **`.bbmodel`** (Blockbench 4.x e 5.x): abrir, salvar e salvar como, incluindo malhas,
   animações e camadas de textura. O que o Blockrust ainda não edita (locators, coleções,
-  configurações de display, controladores de animação) é preservado e regravado igual.
+  configurações de display) é preservado e regravado igual.
   Arquivos antigos com grupos dentro do outliner (< 5.0) são convertidos para o layout 5.0.
 - **Java Block/Item (`.json`)**: importar e exportar (texturas por id, rotação em um eixo ou
   livre, rescale, UV automático, busca de texturas no resource pack).
 - **Bedrock Geometry (`.geo.json`)**: importar e exportar (ossos, box UV e UV por face,
   locators, eixo X espelhado como no Bedrock).
-- **Bedrock Animation (`.animation.json`)**: exportar, com curvas Bézier convertidas em
-  keyframes.
+- **Bedrock Animation (`.animation.json`)**: importar e exportar, com pre/post, degraus,
+  Catmull-Rom, efeitos (sons, partículas, scripts de timeline), curvas Bézier e IK convertidas
+  em keyframes.
+- **Bedrock Animation Controllers (`.animation_controllers.json`)**: importar e exportar.
+- **OBJ** (`.obj` + `.mtl` + PNG) pela linha de comando e pelo servidor MCP.
+- **Recarga automática:** se outro programa (por exemplo o servidor MCP) salvar o `.bbmodel`
+  aberto e não houver edições pendentes, o Blockrust recarrega o arquivo mantendo a câmera.
 
 ### Modo Edit
 - **Viewport wgpu** com MSAA 4x, texturas com filtro nearest, box UV, rotação de UV por face,
@@ -41,8 +98,9 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
   Ctrl/Shift adiciona à seleção.
 - **Gizmos de mover, redimensionar e girar** (V, S, R) para cubos, malhas, grupos e vértices,
   com snap (1 unidade, Shift = 0,25; rotação em 22,5° no Java Block e 5° nos outros formatos).
-- **Malhas**: primitivas cubo, plano e cilindro; modo de edição (Tab) com seleção de vértices e
-  faces, extrusão de faces (Shift+E) e exclusão.
+- **Malhas**: primitivas cubo, plano, cilindro, esfera (icosfera) e cone; modo de edição (Tab)
+  com seleção de vértices, arestas e faces, extrusão (Shift+E), loop cut (Ctrl+R), faca (K) e
+  exclusão.
 - **Editor de UV**: mover e redimensionar a UV das faces de cubos, mover o offset de box UV e
   mover a UV de faces de malhas, com zoom, grade de pixels e snap em pixels inteiros.
 - **Outliner** com grupos dobráveis, visibilidade, arrastar e soltar para reorganizar.
@@ -58,6 +116,8 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 - **Camadas** no formato do Blockbench: adicionar, excluir, reordenar, esconder, renomear,
   opacidade e modos de mesclagem (normal, multiplicar, somar, tela, escurecer, clarear,
   diferença).
+- **Pincel quadrado ou redondo com suavidade**, e **seleção retangular** (M) que limita o pincel,
+  o balde e a borracha; Del apaga os pixels selecionados.
 
 ### Modo Animate
 
@@ -69,6 +129,14 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 - **Interpolação** linear, degrau, Catmull-Rom e Bézier, portada do Blockbench.
 - **Molang** nos valores dos keyframes (por exemplo `math.sin(q.anim_time * 360) * 20`), com
   funções `math.*`, variáveis, `return`, ternário e `??`.
+- **Editor de curvas** (Graph): os valores de cada eixo como curvas no tempo; arrastar keyframes
+  muda tempo e valor, e as alças Bézier moldam a curva.
+- **Efeitos:** faixas de som, partícula e script de timeline, editadas no painel do keyframe.
+- **IK com null objects** (FABRIK, portado do Blockbench): o null object anima a posição e a
+  cadeia do osso de origem até o alvo segue, com polo opcional e trava da rotação do alvo.
+- **Controladores de animação:** estados com animações e pesos (blend), transições com
+  condições Molang, scripts de entrada/saída, cross-fade, e prévia ao vivo no viewport com
+  variáveis de teste (`q.is_moving = 1`).
 
 ### Em todos os modos
 
@@ -88,7 +156,8 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 | F | Enquadrar seleção (ou o modelo todo) |
 | V / S / R | Mover / Redimensionar / Girar |
 | Tab | Entrar e sair da edição de malha |
-| Shift+E | Extrudar faces selecionadas |
+| Shift+E / Ctrl+R / K | Extrudar faces / Loop cut / Faca (edição de malha) |
+| M | Seleção retangular (modo Paint) |
 | B / E / G / I | Pincel / Borracha / Balde / Conta-gotas (modo Paint) |
 | Espaço | Tocar e pausar a animação (modo Animate) |
 
@@ -138,6 +207,7 @@ projeto sem passar pelo histórico de undo.
 | `bb-render` | Malha na CPU, renderização wgpu, câmera orbital, picking (inclusive UV para pintura), modo headless | `js/preview/`, `outliner/types/cube.js`, `mesh.js` |
 | `bb-texture` | Camadas, composição, pincel, borracha, balde, conta-gotas | `js/texturing/painter.js`, `layers.ts` |
 | `bb-anim` | Molang, interpolação de keyframes, poses, export Bedrock animation | `js/animations/`, `bedrock_animation.js` |
+| `bb-mcp` (`blockrust-mcp`) | Spec declarativa de modelos low-poly, textura de paleta, export OBJ, servidor MCP (stdio e HTTP) e CLI | — |
 | `bb-app` (`blockrust`) | App eframe: modos Edit/Paint/Animate, painéis, gizmos, editor de UV, linha do tempo | `js/interface/`, `js/modeling/`, `js/animations/timeline.js` |
 
 Decisões que afetam velocidade:
@@ -162,10 +232,10 @@ O plano completo está em
 - [x] **Fase 2 · Modelagem:** malhas, gizmos de girar e redimensionar, editor de UV, Java Block e Bedrock geometry
 - [x] **Fase 3 · Texturas:** pincel, borracha, balde, conta-gotas, camadas
 - [x] **Fase 4 · Animação:** linha do tempo, keyframes, interpolações, Molang, export Bedrock
-- [ ] Pendências das fases 2 a 4: seleção de arestas, loop cut e knife; seleção retangular e
-  formas de pincel redondo/suave; editor de curvas, IK, controladores de animação, efeitos
-  (sons, partículas) e import de `.animation.json`
-- [ ] **Fase 5 · Formatos:** glTF, OBJ, FBX, Collada, STL, OptiFine, skins
+- [x] Pendências das fases 2 a 4: arestas, loop cut, faca, seleção retangular, pincel redondo e
+  suave, editor de curvas, IK, controladores de animação, efeitos e import de `.animation.json`
+- [x] **Extra · IA:** servidor MCP e Skill para modelos low-poly animados (Claude e ChatGPT)
+- [ ] **Fase 5 · Formatos:** glTF, FBX, Collada, STL, OptiFine, skins (OBJ já exporta)
 - [ ] **Fase 6 · Plugins (WASM), versão web e beta**
 
 ## Licença

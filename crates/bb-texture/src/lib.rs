@@ -90,14 +90,81 @@ pub struct Canvas {
     pub layers_enabled: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrushShape {
+    /// Blockbench's default for pixel art.
+    #[default]
+    Square,
+    Round,
+}
+
+/// Pixel rectangle `[x0, y0, x1, y1)` that limits painting (a selection).
+pub type ClipRect = [i64; 4];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BrushSettings {
     pub color: [u8; 4],
-    /// Square brush width in pixels (Blockbench's default "square" shape).
+    /// Brush width in pixels.
     pub size: u32,
     /// 0..=1
     pub opacity: f32,
     pub eraser: bool,
+    pub shape: BrushShape,
+    /// 0 = hard edge, 1 = fades from the centre (round brushes only).
+    pub softness: f32,
+    /// Only pixels inside this rectangle are painted.
+    pub clip: Option<ClipRect>,
+}
+
+impl Default for BrushSettings {
+    fn default() -> Self {
+        BrushSettings {
+            color: [0, 0, 0, 255],
+            size: 1,
+            opacity: 1.0,
+            eraser: false,
+            shape: BrushShape::Square,
+            softness: 0.0,
+            clip: None,
+        }
+    }
+}
+
+fn inside(clip: Option<ClipRect>, x: i64, y: i64) -> bool {
+    clip.is_none_or(|[x0, y0, x1, y1]| x >= x0 && y >= y0 && x < x1 && y < y1)
+}
+
+/// Brush strength at an offset from the brush centre (0..=1).
+fn brush_strength(brush: &BrushSettings, dx: i64, dy: i64) -> f32 {
+    let size = brush.size.max(1) as f32;
+    match brush.shape {
+        BrushShape::Square => 1.0,
+        BrushShape::Round => {
+            // Pixel centres; even sizes are centred between pixels.
+            let off = if brush.size.is_multiple_of(2) {
+                0.5
+            } else {
+                0.0
+            };
+            let (fx, fy) = (dx as f32 + off, dy as f32 + off);
+            let dist = (fx * fx + fy * fy).sqrt();
+            let r = size / 2.0;
+            if dist > r {
+                return 0.0;
+            }
+            let soft = brush.softness.clamp(0.0, 1.0);
+            if soft <= 0.0 {
+                return 1.0;
+            }
+            let inner = r * (1.0 - soft);
+            if dist <= inner {
+                1.0
+            } else {
+                let t = ((dist - inner) / (r - inner).max(1e-6)).clamp(0.0, 1.0);
+                1.0 - t * t * (3.0 - 2.0 * t)
+            }
+        }
+    }
 }
 
 pub fn decode_data_url(url: &str) -> Option<RgbaImage> {
@@ -321,19 +388,41 @@ impl Canvas {
 
     fn stamp(&mut self, layer: usize, cx: i64, cy: i64, brush: &BrushSettings) {
         let size = brush.size.max(1) as i64;
-        // Square brush centred on the pixel, like Blockbench's editSquare.
+        // Brush centred on the pixel, like Blockbench's editSquare/editCircle.
         let start = -(size - 1) / 2;
         for dy in start..start + size {
             for dx in start..start + size {
+                if !inside(brush.clip, cx + dx, cy + dy) {
+                    continue;
+                }
+                let strength = brush_strength(brush, dx, dy);
+                if strength <= 0.0 {
+                    continue;
+                }
                 let Some((lx, ly)) = self.to_layer(layer, cx + dx, cy + dy) else {
                     continue;
                 };
+                let opacity = brush.opacity.clamp(0.0, 1.0) * strength;
                 let px = self.layers[layer].image.get_pixel_mut(lx, ly);
                 if brush.eraser {
-                    let a = px[3] as f32 * (1.0 - brush.opacity.clamp(0.0, 1.0));
+                    let a = px[3] as f32 * (1.0 - opacity);
                     px[3] = a.round() as u8;
                 } else {
-                    *px = blend_over(*px, brush.color, brush.opacity);
+                    *px = blend_over(*px, brush.color, opacity);
+                }
+            }
+        }
+    }
+
+    /// Makes the pixels of a layer inside `rect` transparent (delete selection).
+    pub fn clear_rect(&mut self, layer: usize, rect: ClipRect) {
+        let [x0, y0, x1, y1] = rect;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if let Some((lx, ly)) = self.to_layer(layer, x, y) {
+                    self.layers[layer]
+                        .image
+                        .put_pixel(lx, ly, Rgba([0, 0, 0, 0]));
                 }
             }
         }
@@ -382,6 +471,23 @@ impl Canvas {
     /// color (within `tolerance`, 0..=255 per channel). Returns the number of
     /// pixels changed.
     pub fn fill(&mut self, layer: usize, x: i64, y: i64, color: [u8; 4], tolerance: u8) -> usize {
+        self.fill_clipped(layer, x, y, color, tolerance, None)
+    }
+
+    /// Flood fill limited to a selection rectangle.
+    pub fn fill_clipped(
+        &mut self,
+        layer: usize,
+        x: i64,
+        y: i64,
+        color: [u8; 4],
+        tolerance: u8,
+        clip: Option<ClipRect>,
+    ) -> usize {
+        if !inside(clip, x, y) {
+            return 0;
+        }
+        let offset = self.layers.get(layer).map_or([0, 0], |l| l.offset);
         let Some((lx, ly)) = self.to_layer(layer, x, y) else {
             return 0;
         };
@@ -400,7 +506,14 @@ impl Canvas {
         let mut changed = 0;
         while let Some((px, py)) = stack.pop() {
             let idx = (py * w + px) as usize;
-            if seen[idx] || !close(img.get_pixel(px, py)) {
+            if seen[idx]
+                || !close(img.get_pixel(px, py))
+                || !inside(
+                    clip,
+                    px as i64 + offset[0] as i64,
+                    py as i64 + offset[1] as i64,
+                )
+            {
                 continue;
             }
             seen[idx] = true;
@@ -459,8 +572,7 @@ mod tests {
         BrushSettings {
             color,
             size,
-            opacity: 1.0,
-            eraser: false,
+            ..Default::default()
         }
     }
 
@@ -531,6 +643,56 @@ mod tests {
         assert_eq!(back.composite(), img);
         // The flattened image is what other programs see.
         assert_eq!(decode_data_url(t.source.as_deref().unwrap()).unwrap(), img);
+    }
+
+    #[test]
+    fn round_and_soft_brushes() {
+        let mut c = Canvas::blank(16, 16);
+        let round = BrushSettings {
+            shape: BrushShape::Round,
+            ..brush(RED, 5)
+        };
+        c.stroke(0, (8, 8), (8, 8), &round, false);
+        let img = c.composite();
+        // Corners of the 5x5 box stay empty, the centre and edges are painted.
+        assert_eq!(img.get_pixel(6, 6).0[3], 0);
+        assert_eq!(img.get_pixel(8, 8).0, RED);
+        assert_eq!(img.get_pixel(8, 6).0, RED);
+
+        let mut c = Canvas::blank(16, 16);
+        let soft = BrushSettings {
+            shape: BrushShape::Round,
+            softness: 1.0,
+            ..brush(RED, 9)
+        };
+        c.stroke(0, (8, 8), (8, 8), &soft, false);
+        let img = c.composite();
+        let centre = img.get_pixel(8, 8).0[3];
+        let edge = img.get_pixel(11, 8).0[3];
+        assert_eq!(centre, 255);
+        assert!(edge > 0 && edge < centre, "soft edge fades: {edge}");
+    }
+
+    #[test]
+    fn selection_clips_tools() {
+        let mut c = Canvas::blank(8, 8);
+        let clip = Some([2, 2, 4, 4]);
+        c.stroke(
+            0,
+            (0, 3),
+            (7, 3),
+            &BrushSettings {
+                clip,
+                ..brush(RED, 1)
+            },
+            false,
+        );
+        let painted = c.composite().pixels().filter(|p| p.0 == RED).count();
+        assert_eq!(painted, 2);
+        let filled = c.fill_clipped(0, 2, 2, BLUE, 0, clip);
+        assert_eq!(filled, 2, "only the empty pixels inside the selection");
+        c.clear_rect(0, [2, 2, 4, 4]);
+        assert!(c.composite().pixels().all(|p| p.0[3] == 0));
     }
 
     #[test]

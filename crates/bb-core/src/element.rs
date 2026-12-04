@@ -268,6 +268,60 @@ pub struct OtherElement {
     pub data: Extra,
 }
 
+impl OtherElement {
+    /// A Blockbench null object (IK target / helper) at `position`.
+    pub fn null_object(name: &str, position: Vec3d) -> OtherElement {
+        let uuid = crate::new_uuid();
+        let mut data = Extra::new();
+        data.insert("name".into(), serde_json::json!(name));
+        data.insert("type".into(), serde_json::json!("null_object"));
+        data.insert("uuid".into(), serde_json::json!(uuid.to_string()));
+        data.insert("position".into(), serde_json::json!(position));
+        data.insert("ik_target".into(), serde_json::json!(""));
+        data.insert("ik_source".into(), serde_json::json!(""));
+        data.insert("ik_pole".into(), serde_json::json!(""));
+        data.insert("lock_ik_target_rotation".into(), serde_json::json!(false));
+        data.insert("visibility".into(), serde_json::json!(true));
+        OtherElement {
+            uuid,
+            kind: "null_object".into(),
+            name: name.into(),
+            data,
+        }
+    }
+
+    /// `position` of a null object or locator (`[0, 0, 0]` when missing).
+    pub fn position(&self) -> Vec3d {
+        let a = self.data.get("position").and_then(|v| v.as_array());
+        [0, 1, 2].map(|i| {
+            a.and_then(|a| a.get(i))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+        })
+    }
+
+    pub fn set_position(&mut self, p: Vec3d) {
+        self.data.insert("position".into(), serde_json::json!(p));
+    }
+
+    /// A string property such as `ik_target`, empty when unset.
+    pub fn str_field(&self, key: &str) -> &str {
+        self.data.get(key).and_then(|v| v.as_str()).unwrap_or("")
+    }
+
+    pub fn set_str_field(&mut self, key: &str, value: &str) {
+        self.data
+            .insert(key.into(), serde_json::Value::String(value.into()));
+    }
+
+    pub fn bool_field(&self, key: &str) -> bool {
+        self.data
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+}
+
 /// Cubes are by far the most common element, so they are stored inline.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]

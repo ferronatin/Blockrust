@@ -63,6 +63,8 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 mesh_props(app, ui, id);
             } else if app.project.group(id).is_some() {
                 group_props(app, ui, id);
+            } else if crate::anim_panel::is_null_object(app, id) {
+                null_object_props(app, ui, id);
             } else if let Some(e) = app.project.element(id) {
                 ui.label(format!("{} ({})", e.name(), e.kind()));
                 ui.weak("Editing this element type is not supported yet. It is kept unchanged when saving.");
@@ -286,8 +288,9 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         ui.add_space(6.0);
         ui.strong("Edit mode");
         ui.label(format!(
-            "{} vertices · {} faces selected",
+            "{} vertices · {} edges · {} faces selected",
             edit.vertices.len(),
+            edit.edges.len(),
             edit.faces.len()
         ));
         if let Some(center) = m.center_of(edit.vertices.iter().map(String::as_str)) {
@@ -304,6 +307,20 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
             if ui.button("Extrude").on_hover_text("Shift+E").clicked() {
                 app.extrude_selected_faces();
             }
+            if ui
+                .button("Loop Cut")
+                .on_hover_text("Ctrl+R: select an edge first")
+                .clicked()
+            {
+                app.loop_cut_selected();
+            }
+            if ui
+                .button("Knife")
+                .on_hover_text("K: select two vertices of one face")
+                .clicked()
+            {
+                app.knife_selected();
+            }
             if ui.button("Delete").on_hover_text("Del").clicked() {
                 app.delete_mesh_selection();
             }
@@ -319,6 +336,121 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         app.begin_edit("Change Mesh", Aspects::elements([id]));
         if let Some(target) = app.project.element_mut(id).and_then(|e| e.as_mesh_mut()) {
             *target = m;
+        }
+        app.changed();
+    }
+}
+
+fn null_object_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
+    let Some(bb_core::Element::Other(before)) = app.project.element(id).cloned() else {
+        return;
+    };
+    let mut o = before.clone();
+    ui.label(RichText::new("Null object").strong());
+    egui::Grid::new("null_props")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Name");
+            let mut name = o.name.clone();
+            if ui.text_edit_singleline(&mut name).changed() {
+                o.name = name.clone();
+                o.data.insert("name".into(), serde_json::json!(name));
+            }
+            ui.end_row();
+            ui.label("Position");
+            let mut p = o.position();
+            if vec3(ui, &mut p, 0.1) {
+                o.set_position(p);
+            }
+            ui.end_row();
+        });
+    if o != before {
+        app.begin_edit("Change Null Object", Aspects::elements([id]));
+        if let Some(target) = app.project.element_mut(id) {
+            *target = bb_core::Element::Other(o);
+        }
+        app.changed();
+    }
+    null_object_settings(app, ui, id);
+}
+
+/// IK settings of a null object: target, source, pole and rotation lock.
+pub fn null_object_settings(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
+    let Some(bb_core::Element::Other(before)) = app.project.element(id).cloned() else {
+        return;
+    };
+    let mut o = before.clone();
+    // Candidates: bones, plus locators and other null objects for target/pole.
+    let groups: Vec<(String, String)> = app
+        .project
+        .groups
+        .iter()
+        .map(|g| (g.uuid.to_string(), g.name.clone()))
+        .collect();
+    let points: Vec<(String, String)> = app
+        .project
+        .elements
+        .iter()
+        .filter_map(|e| match e {
+            bb_core::Element::Other(x)
+                if x.uuid != id && (x.kind == "locator" || x.kind == "null_object") =>
+            {
+                Some((x.uuid.to_string(), x.name.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let pick = |ui: &mut egui::Ui,
+                o: &mut bb_core::OtherElement,
+                key: &str,
+                label: &str,
+                with_points: bool| {
+        ui.label(label);
+        let current = o.str_field(key).to_owned();
+        let shown = groups
+            .iter()
+            .chain(points.iter())
+            .find(|(u, _)| *u == current)
+            .map_or("None", |(_, n)| n.as_str())
+            .to_owned();
+        egui::ComboBox::from_id_salt(("ik", key))
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_empty(), "None").clicked() {
+                    o.set_str_field(key, "");
+                }
+                let list = groups.iter().chain(points.iter().filter(|_| with_points));
+                for (u, n) in list {
+                    if ui.selectable_label(current == *u, n).clicked() {
+                        o.set_str_field(key, u);
+                    }
+                }
+            });
+        ui.end_row();
+    };
+    ui.add_space(4.0);
+    ui.label(RichText::new("Inverse kinematics").strong());
+    egui::Grid::new("ik_props")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            pick(ui, &mut o, "ik_target", "IK target", true);
+            pick(ui, &mut o, "ik_source", "IK source", false);
+            pick(ui, &mut o, "ik_pole", "Pole", true);
+            ui.label("Lock rotation");
+            let mut lock = o.bool_field("lock_ik_target_rotation");
+            if ui.checkbox(&mut lock, "keep target rotation").changed() {
+                o.data
+                    .insert("lock_ik_target_rotation".into(), serde_json::json!(lock));
+            }
+            ui.end_row();
+        });
+    ui.weak("Animate the null object's position: the chain from the source (or the null object's parent) to the target follows it.");
+    if o != before {
+        app.begin_edit("Change IK", Aspects::elements([id]));
+        if let Some(target) = app.project.element_mut(id) {
+            *target = bb_core::Element::Other(o);
         }
         app.changed();
     }

@@ -2,6 +2,8 @@
 //! Blockbench's interpolation modes, and Bedrock animation export.
 
 pub mod bedrock;
+pub mod controller;
+pub mod ik;
 pub mod molang;
 pub mod sample;
 

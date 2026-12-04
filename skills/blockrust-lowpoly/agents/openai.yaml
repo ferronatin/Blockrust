@@ -1,0 +1,11 @@
+interface:
+  display_name: "Blockrust Low-Poly"
+  short_description: "Design, animate and export beautiful low-poly 3D models"
+  default_prompt: "Make a cute animated low-poly fox and save it as a .bbmodel."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "blockrust"
+      description: "Blockrust MCP server (blockrust-mcp --http, behind an HTTPS tunnel for ChatGPT)"
+      transport: "streamable_http"
+      url: "http://127.0.0.1:8848/mcp"

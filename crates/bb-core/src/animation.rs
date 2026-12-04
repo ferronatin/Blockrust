@@ -55,6 +55,36 @@ pub struct DataPoint {
 }
 
 impl DataPoint {
+    /// A data point of an effect keyframe: `effect`, `locator`, `script`,
+    /// `file`, ... stored as strings (empty ones are left out).
+    pub fn effect(fields: &[(&str, &str)]) -> DataPoint {
+        let mut extra = Extra::new();
+        for (k, v) in fields {
+            if !v.is_empty() {
+                extra.insert((*k).into(), serde_json::Value::String((*v).into()));
+            }
+        }
+        DataPoint {
+            values: Default::default(),
+            numeric: [false; 3],
+            extra,
+        }
+    }
+
+    /// A string field of an effect data point.
+    pub fn field(&self, key: &str) -> &str {
+        self.extra.get(key).and_then(|v| v.as_str()).unwrap_or("")
+    }
+
+    pub fn set_field(&mut self, key: &str, value: &str) {
+        if value.is_empty() {
+            self.extra.remove(key);
+        } else {
+            self.extra
+                .insert(key.into(), serde_json::Value::String(value.into()));
+        }
+    }
+
     pub fn new(values: [f64; 3]) -> DataPoint {
         DataPoint {
             values: values.map(format_number),
@@ -93,6 +123,18 @@ impl Keyframe {
             channel: channel.into(),
             time,
             data_points: vec![DataPoint::new(values)],
+            interpolation: Interpolation::Linear,
+            extra: Extra::new(),
+        }
+    }
+
+    /// An effect keyframe (`sound`, `particle` or `timeline`) with one data point.
+    pub fn effect(channel: &str, time: f64, point: DataPoint) -> Keyframe {
+        Keyframe {
+            uuid: new_uuid(),
+            channel: channel.into(),
+            time,
+            data_points: vec![point],
             interpolation: Interpolation::Linear,
             extra: Extra::new(),
         }
@@ -191,6 +233,31 @@ impl Animation {
         }
         self.animators.push((key, Animator::bone(name)));
         &mut self.animators.last_mut().expect("just pushed").1
+    }
+
+    /// The effects animator (sounds, particles, timeline scripts), created
+    /// when missing. Blockbench stores it under the key `effects`.
+    pub fn effects_mut(&mut self) -> &mut Animator {
+        if let Some(i) = self.animators.iter().position(|(k, _)| k == "effects") {
+            return &mut self.animators[i].1;
+        }
+        self.animators.push((
+            "effects".into(),
+            Animator {
+                name: "Effects".into(),
+                kind: "effect".into(),
+                keyframes: Vec::new(),
+                extra: Extra::new(),
+            },
+        ));
+        &mut self.animators.last_mut().expect("just pushed").1
+    }
+
+    pub fn effects(&self) -> Option<&Animator> {
+        self.animators
+            .iter()
+            .find(|(k, _)| k == "effects")
+            .map(|(_, a)| a)
     }
 
     /// End of the last keyframe (`getMaxLength`).

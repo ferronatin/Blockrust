@@ -230,8 +230,16 @@ impl Sampler {
         any.then_some(pose)
     }
 
-    /// Pose of every animated bone in the project at `time`.
+    /// Pose of every animated bone in the project at `time`, with inverse
+    /// kinematics from null objects applied.
     pub fn pose(&mut self, project: &Project, animation: &Animation, time: f64) -> Pose {
+        let mut pose = self.pose_without_ik(project, animation, time);
+        crate::ik::apply(project, animation, time, self, &mut pose);
+        pose
+    }
+
+    /// Pose from the keyframes alone.
+    pub fn pose_without_ik(&mut self, project: &Project, animation: &Animation, time: f64) -> Pose {
         let mut pose = Pose::new();
         for g in &project.groups {
             if let Some(p) = self.bone(animation, g.uuid, time) {

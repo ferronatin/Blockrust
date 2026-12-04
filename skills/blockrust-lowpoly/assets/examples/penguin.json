@@ -1,0 +1,488 @@
+{
+  "name": "Penguin",
+  "description": "A round chubby penguin: egg-shaped body with a white belly, flipper wings, orange beak and feet; waddle and flap loops.",
+  "seed": 9,
+  "palette": {
+    "black": "#2c3142",
+    "belly": "#f4f1ea",
+    "beak": "#f29a38",
+    "cheek": "#f7a9a8",
+    "ice": "#cfe6f2"
+  },
+  "parts": [
+    {
+      "name": "body",
+      "pivot": [
+        0,
+        2.7,
+        0
+      ],
+      "shapes": [
+        {
+          "type": "sphere",
+          "center": [
+            0,
+            7.9,
+            0
+          ],
+          "size": [
+            8.6,
+            10,
+            8
+          ],
+          "color": "black"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            0,
+            7.3,
+            -1.2
+          ],
+          "size": [
+            7,
+            8.2,
+            6.4
+          ],
+          "color": "belly"
+        }
+      ]
+    },
+    {
+      "name": "head",
+      "parent": "body",
+      "pivot": [
+        0,
+        11.7,
+        0
+      ],
+      "shapes": [
+        {
+          "type": "sphere",
+          "center": [
+            0,
+            14.1,
+            0
+          ],
+          "size": [
+            7,
+            6.4,
+            6.6
+          ],
+          "color": "black"
+        },
+        {
+          "type": "sphere",
+          "center": [
+            0,
+            13.7,
+            -1.6
+          ],
+          "size": [
+            5.2,
+            4.4,
+            4
+          ],
+          "color": "belly"
+        },
+        {
+          "type": "box",
+          "center": [
+            1.4,
+            14.6,
+            -3.45
+          ],
+          "size": [
+            0.8,
+            1.2,
+            0.5
+          ],
+          "color": "black",
+          "shading": "flat",
+          "mirror_x": true
+        },
+        {
+          "type": "box",
+          "center": [
+            1.25,
+            14.95,
+            -3.7
+          ],
+          "size": [
+            0.3,
+            0.3,
+            0.2
+          ],
+          "color": "belly",
+          "shading": "flat",
+          "mirror_x": true
+        },
+        {
+          "type": "box",
+          "center": [
+            2.3,
+            13.3,
+            -3.05
+          ],
+          "size": [
+            1.1,
+            0.6,
+            0.3
+          ],
+          "color": "cheek",
+          "shading": "flat",
+          "mirror_x": true
+        },
+        {
+          "type": "pyramid",
+          "base": [
+            0,
+            13.5,
+            -3.3
+          ],
+          "radius": 1.2,
+          "height": 2.2,
+          "rotation": [
+            -90,
+            0,
+            45
+          ],
+          "scale": [
+            1,
+            1,
+            0.7
+          ],
+          "color": "beak"
+        }
+      ]
+    },
+    {
+      "name": "wing_left",
+      "parent": "body",
+      "pivot": [
+        4,
+        10.2,
+        0.3
+      ],
+      "rotation": [
+        0,
+        0,
+        12
+      ],
+      "mirror_x": true,
+      "shapes": [
+        {
+          "type": "sphere",
+          "center": [
+            4.4,
+            7.5,
+            0.4
+          ],
+          "size": [
+            1.4,
+            6.4,
+            3.6
+          ],
+          "subdivisions": 1,
+          "color": "black"
+        }
+      ]
+    },
+    {
+      "name": "foot_left",
+      "parent": "body",
+      "pivot": [
+        1.7,
+        2.2,
+        -1
+      ],
+      "mirror_x": true,
+      "shapes": [
+        {
+          "type": "box",
+          "center": [
+            1.8,
+            2.1,
+            -1.8
+          ],
+          "size": [
+            2,
+            0.8,
+            3
+          ],
+          "color": "beak",
+          "taper": 0.85
+        }
+      ]
+    },
+    {
+      "name": "floe",
+      "pivot": [
+        0,
+        1.7,
+        0
+      ],
+      "shapes": [
+        {
+          "type": "cylinder",
+          "base": [
+            0,
+            0.1,
+            0
+          ],
+          "radius": 9,
+          "height": 1.6,
+          "sides": 7,
+          "color": "ice",
+          "shading": "facets",
+          "jitter": 0.4
+        }
+      ]
+    }
+  ],
+  "animations": [
+    {
+      "name": "idle",
+      "length": 2.4,
+      "loop": true,
+      "bones": {
+        "body": {
+          "scale": {
+            "0": [
+              1,
+              1,
+              1
+            ],
+            "1.2": [
+              1.03,
+              0.98,
+              1.03
+            ],
+            "2.4": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "head": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "0.8": [
+              0,
+              0,
+              8
+            ],
+            "1.6": [
+              0,
+              0,
+              -6
+            ],
+            "2.4": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "wing_left": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "1.2": [
+              0,
+              0,
+              6
+            ],
+            "2.4": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "wing_right": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "1.2": [
+              0,
+              0,
+              -6
+            ],
+            "2.4": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "waddle",
+      "length": 0.8,
+      "loop": true,
+      "bones": {
+        "body": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              8
+            ],
+            "0.4": [
+              0,
+              0,
+              -8
+            ],
+            "0.8": [
+              0,
+              0,
+              8
+            ]
+          },
+          "position": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "0.2": [
+              0,
+              0.6,
+              0
+            ],
+            "0.4": [
+              0,
+              0,
+              0
+            ],
+            "0.6": [
+              0,
+              0.6,
+              0
+            ],
+            "0.8": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "foot_left": {
+          "position": {
+            "0": [
+              0,
+              0.8,
+              0
+            ],
+            "0.4": [
+              0,
+              0,
+              0
+            ],
+            "0.8": [
+              0,
+              0.8,
+              0
+            ]
+          }
+        },
+        "foot_right": {
+          "position": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "0.4": [
+              0,
+              0.8,
+              0
+            ],
+            "0.8": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "head": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              -5
+            ],
+            "0.4": [
+              0,
+              0,
+              5
+            ],
+            "0.8": [
+              0,
+              0,
+              -5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "flap",
+      "length": 0.5,
+      "loop": true,
+      "bones": {
+        "wing_left": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "0.25": [
+              0,
+              0,
+              55
+            ],
+            "0.5": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "wing_right": {
+          "rotation": {
+            "0": [
+              0,
+              0,
+              0
+            ],
+            "0.25": [
+              0,
+              0,
+              -55
+            ],
+            "0.5": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

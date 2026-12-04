@@ -96,7 +96,20 @@ pub fn selection_bounds(app: &BlockrustApp) -> Option<([f32; 3], [f32; 3])> {
     if app.mode == crate::app::Mode::Animate {
         let bone = crate::anim_panel::selected_bone(app)?;
         let transforms = TransformCache::with_pose(&app.project, app.anim.pose.as_ref());
-        let p = transforms.group_matrix(bone).transform_point3(Vec3::ZERO);
+        let p = match app.project.element(bone) {
+            Some(Element::Other(o)) => {
+                let offset = crate::anim_panel::current_animation(app)
+                    .and_then(|a| a.animator(bone))
+                    .and_then(|an| {
+                        let kfs: Vec<_> = an.channel("position").collect();
+                        bb_anim::Sampler::default().channel(&kfs, app.anim.time)
+                    })
+                    .unwrap_or([0.0; 3]);
+                let r = o.position();
+                transforms.point(bone, [r[0] + offset[0], r[1] + offset[1], r[2] + offset[2]])
+            }
+            _ => transforms.group_matrix(bone).transform_point3(Vec3::ZERO),
+        };
         return Some((p.into(), p.into()));
     }
     let transforms = TransformCache::new(&app.project);
@@ -123,6 +136,9 @@ pub fn selection_bounds(app: &BlockrustApp) -> Option<([f32; 3], [f32; 3])> {
                 for (_, p) in &mesh.vertices {
                     add(m.transform_point3(v3(*p)));
                 }
+            }
+            Some(Element::Other(o)) if o.data.contains_key("position") => {
+                add(transforms.point(id, o.position()));
             }
             _ => {}
         }
@@ -326,6 +342,13 @@ fn apply(app: &mut BlockrustApp, drag: &Drag, amount: f64) {
             }
             (Element::Mesh(m), Tool::Resize) => scale_along(&mut m.vertices, None, axis, amount),
             (Element::Mesh(m), Tool::Rotate) => m.rotation[axis] += amount,
+            (Element::Other(o), Tool::Move) if o.data.contains_key("position") => {
+                let mut p = o.position();
+                for i in 0..3 {
+                    p[i] += delta[i];
+                }
+                o.set_position(p);
+            }
             _ => {}
         }
         let id = e.uuid();

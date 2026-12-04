@@ -97,7 +97,8 @@ struct Snapshot {
     outliner: Option<Vec<OutlinerNode>>,
     textures: Option<Vec<Texture>>,
     project: Option<(String, Meta, Resolution)>,
-    animations: Option<Vec<Animation>>,
+    /// Animations, plus the animation controllers (kept as JSON in `extra`).
+    animations: Option<(Vec<Animation>, Option<serde_json::Value>)>,
 }
 
 impl Snapshot {
@@ -136,7 +137,12 @@ impl Snapshot {
                     project.resolution,
                 )
             }),
-            animations: aspects.animations.then(|| project.animations.clone()),
+            animations: aspects.animations.then(|| {
+                (
+                    project.animations.clone(),
+                    project.extra.get("animation_controllers").cloned(),
+                )
+            }),
         }
     }
 
@@ -154,8 +160,18 @@ impl Snapshot {
             project.meta = meta.clone();
             project.resolution = *res;
         }
-        if let Some(a) = &self.animations {
+        if let Some((a, controllers)) = &self.animations {
             project.animations = a.clone();
+            match controllers {
+                Some(c) => {
+                    project
+                        .extra
+                        .insert("animation_controllers".into(), c.clone());
+                }
+                None => {
+                    project.extra.remove("animation_controllers");
+                }
+            }
         }
     }
 }
