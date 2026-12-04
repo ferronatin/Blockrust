@@ -1,0 +1,992 @@
+//! Application state, menus, shortcuts and file handling.
+
+use std::path::{Path, PathBuf};
+
+use bb_core::element::{Cube, Element, FaceDirection, FaceTexture};
+use bb_core::outliner::{self, OutlinerNode};
+use bb_core::{Group, Project, Texture, Uuid};
+use bb_formats::bbmodel;
+use bb_history::{Aspects, History};
+use bb_render::{OrbitCamera, Viewport};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
+
+use crate::gizmo::GizmoState;
+use crate::textures_panel::Thumbnails;
+
+/// Model formats offered in File > New, with Blockbench's ids and names.
+pub const NEW_FORMATS: &[(&str, &str)] = &[
+    ("java_block", "Java Block/Item"),
+    ("bedrock", "Bedrock Entity"),
+    ("modded_entity", "Modded Entity"),
+    ("free", "Generic Model"),
+];
+
+/// Something that would discard unsaved changes, waiting for confirmation.
+#[derive(Clone, Debug)]
+pub enum PendingAction {
+    New(&'static str),
+    Open(PathBuf),
+    Quit,
+}
+
+pub struct BlockrustApp {
+    pub project: Project,
+    pub history: History,
+    pub path: Option<PathBuf>,
+    pub selection: Vec<Uuid>,
+    pub camera: OrbitCamera,
+    pub viewport: Option<Viewport>,
+    pub viewport_texture: Option<(egui::TextureId, u64)>,
+    /// Bumped on every change that affects what the viewport shows.
+    pub revision: u64,
+    pub rendered_revision: Option<u64>,
+    pub textures_revision: u64,
+    pub synced_textures_revision: Option<u64>,
+    pub show_grid: bool,
+    pub solid_view: bool,
+    pub gizmo: GizmoState,
+    pub thumbnails: Thumbnails,
+    /// Label of the edit currently being recorded by drag values and text fields.
+    pub edit_label: String,
+    pub pending: Option<PendingAction>,
+    pub allow_close: bool,
+    pub status: String,
+    pub frame_ms: f32,
+}
+
+impl BlockrustApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, file: Option<PathBuf>) -> Self {
+        apply_style(&cc.egui_ctx);
+        let mut app = BlockrustApp {
+            project: Project::new("java_block"),
+            history: History::default(),
+            path: None,
+            selection: Vec::new(),
+            camera: OrbitCamera::default(),
+            viewport: None,
+            viewport_texture: None,
+            revision: 0,
+            rendered_revision: None,
+            textures_revision: 0,
+            synced_textures_revision: None,
+            show_grid: true,
+            solid_view: false,
+            gizmo: GizmoState::default(),
+            thumbnails: Thumbnails::default(),
+            edit_label: String::new(),
+            pending: None,
+            allow_close: false,
+            status: "Ready".into(),
+            frame_ms: 0.0,
+        };
+        app.new_project("java_block");
+        if let Some(file) = file {
+            app.open_path(&file);
+        }
+        app
+    }
+
+    // ------------------------------------------------------------ changes --
+
+    /// Call after anything visible in the viewport changed.
+    pub fn changed(&mut self) {
+        self.revision += 1;
+    }
+
+    pub fn textures_changed(&mut self) {
+        self.textures_revision += 1;
+        self.changed();
+    }
+
+    pub fn set_status(&mut self, text: impl Into<String>) {
+        self.status = text.into();
+    }
+
+    /// Starts recording an edit made by a widget (no-op while one is open).
+    pub fn begin_edit(&mut self, label: &str, aspects: Aspects) {
+        if !self.history.is_editing() {
+            self.history.begin(&self.project, aspects);
+            self.edit_label = label.to_owned();
+        }
+    }
+
+    /// Closes the open widget edit once the pointer is released and no text
+    /// field has focus, so a whole drag becomes one undo step.
+    fn finish_idle_edit(&mut self, ctx: &egui::Context) {
+        if !self.history.is_editing() || self.gizmo.is_dragging() {
+            return;
+        }
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
+        if !busy {
+            let label = std::mem::take(&mut self.edit_label);
+            self.history
+                .finish(&self.project, label, &Aspects::default());
+        }
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(label) = self.history.undo(&mut self.project) {
+            self.after_history_jump();
+            self.set_status(format!("Undo: {label}"));
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(label) = self.history.redo(&mut self.project) {
+            self.after_history_jump();
+            self.set_status(format!("Redo: {label}"));
+        }
+    }
+
+    fn after_history_jump(&mut self) {
+        let project = &self.project;
+        self.selection
+            .retain(|u| project.element(*u).is_some() || project.group(*u).is_some());
+        self.textures_changed();
+    }
+
+    // ---------------------------------------------------------- selection --
+
+    pub fn select(&mut self, uuid: Uuid, additive: bool) {
+        if additive {
+            if let Some(pos) = self.selection.iter().position(|u| *u == uuid) {
+                self.selection.remove(pos);
+            } else {
+                self.selection.push(uuid);
+            }
+        } else {
+            self.selection = vec![uuid];
+        }
+        self.changed();
+    }
+
+    pub fn clear_selection(&mut self) {
+        if !self.selection.is_empty() {
+            self.selection.clear();
+            self.changed();
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection = self.project.elements.iter().map(Element::uuid).collect();
+        self.changed();
+    }
+
+    /// Selected elements plus every element inside selected groups.
+    pub fn selected_elements(&self) -> Vec<Uuid> {
+        use std::collections::HashSet;
+        let elements: HashSet<Uuid> = self.project.elements.iter().map(Element::uuid).collect();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for u in &self.selection {
+            if elements.contains(u) {
+                if seen.insert(*u) {
+                    out.push(*u);
+                }
+            } else if let Some(node) = outliner::find(&self.project.outliner, *u) {
+                for id in outliner::subtree_uuids(node) {
+                    if elements.contains(&id) && seen.insert(id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn selected_groups_deep(&self) -> Vec<Uuid> {
+        let mut out = Vec::new();
+        for u in &self.selection {
+            if let Some(node) = outliner::find(&self.project.outliner, *u) {
+                for id in outliner::subtree_uuids(node) {
+                    if self.project.group(id).is_some() && !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Group new nodes are added to: the selected group, or the parent of
+    /// the selected element.
+    fn insertion_parent(&self) -> Option<Uuid> {
+        let first = *self.selection.first()?;
+        if self.project.group(first).is_some() {
+            Some(first)
+        } else {
+            self.project.parent_of(first)
+        }
+    }
+
+    // ------------------------------------------------------------ editing --
+
+    pub fn add_cube(&mut self) {
+        let parent = self.insertion_parent();
+        let (from, to) = if self.project.meta.model_format == "java_block" {
+            ([7.0, 0.0, 7.0], [9.0, 2.0, 9.0])
+        } else {
+            ([-1.0, 0.0, -1.0], [1.0, 2.0, 1.0])
+        };
+        let default_texture = self.project.textures.first().map(|t| t.uuid);
+        let mut cube = Cube {
+            from,
+            to,
+            origin: [(from[0] + to[0]) / 2.0, from[1], (from[2] + to[2]) / 2.0],
+            box_uv: self.project.meta.box_uv,
+            color: (self.project.elements.len() % bb_core::MARKER_COLORS.len()) as i64,
+            ..Default::default()
+        };
+        if let Some(parent) = parent.and_then(|p| self.project.group(p)) {
+            cube.origin = parent.origin;
+        }
+        for dir in FaceDirection::ALL {
+            let face = cube.face_mut(dir);
+            face.uv = [0.0, 0.0, 2.0, 2.0];
+            if let Some(t) = default_texture {
+                face.texture = FaceTexture::Texture(t);
+            }
+        }
+        cube.apply_box_uv();
+        let id = self.history.edit(
+            &mut self.project,
+            "Add Cube",
+            Aspects::structure([], []),
+            |p| {
+                let id = p.add_element(Element::Cube(cube), parent);
+                (id, Aspects::elements([id]))
+            },
+        );
+        self.selection = vec![id];
+        self.changed();
+    }
+
+    pub fn add_group(&mut self) {
+        let parent = self.insertion_parent();
+        let origin = parent
+            .and_then(|p| self.project.group(p))
+            .map(|g| g.origin)
+            .unwrap_or_default();
+        let group = Group {
+            origin,
+            ..Default::default()
+        };
+        let id = self.history.edit(
+            &mut self.project,
+            "Add Group",
+            Aspects::structure([], []),
+            |p| {
+                let id = p.add_group(group, parent);
+                (id, Aspects::groups([id]))
+            },
+        );
+        self.selection = vec![id];
+        self.changed();
+    }
+
+    pub fn delete_selection(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let mut elements = Vec::new();
+        let mut groups = Vec::new();
+        for u in &self.selection {
+            if let Some(node) = outliner::find(&self.project.outliner, *u) {
+                for id in outliner::subtree_uuids(node) {
+                    if self.project.element(id).is_some() {
+                        elements.push(id);
+                    } else {
+                        groups.push(id);
+                    }
+                }
+            }
+        }
+        let selection = std::mem::take(&mut self.selection);
+        self.history.edit(
+            &mut self.project,
+            "Delete",
+            Aspects::structure(elements, groups),
+            |p| {
+                for u in &selection {
+                    p.remove_node(*u);
+                }
+                ((), Aspects::default())
+            },
+        );
+        self.changed();
+    }
+
+    pub fn duplicate_selection(&mut self) {
+        let ids: Vec<Uuid> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|u| self.project.element(*u).is_some())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let new_ids = self.history.edit(
+            &mut self.project,
+            "Duplicate",
+            Aspects::structure([], []),
+            |p| {
+                let mut new_ids = Vec::new();
+                for id in &ids {
+                    let parent = p.parent_of(*id);
+                    let copy = p.element(*id).expect("filtered above").duplicate();
+                    new_ids.push(p.add_element(copy, parent));
+                }
+                let added = Aspects::elements(new_ids.clone());
+                (new_ids, added)
+            },
+        );
+        self.selection = new_ids;
+        self.changed();
+    }
+
+    pub fn toggle_visibility(&mut self, uuid: Uuid) {
+        if self.project.element(uuid).is_some() {
+            self.history.edit(
+                &mut self.project,
+                "Toggle Visibility",
+                Aspects::elements([uuid]),
+                |p| {
+                    if let Some(e) = p.element_mut(uuid) {
+                        let v = e.visible();
+                        e.set_visible(!v);
+                    }
+                    ((), Aspects::default())
+                },
+            );
+        } else if self.project.group(uuid).is_some() {
+            self.history.edit(
+                &mut self.project,
+                "Toggle Visibility",
+                Aspects::groups([uuid]),
+                |p| {
+                    if let Some(g) = p.group_mut(uuid) {
+                        g.visibility = !g.visibility;
+                    }
+                    ((), Aspects::default())
+                },
+            );
+        }
+        self.changed();
+    }
+
+    pub fn move_node(&mut self, uuid: Uuid, parent: Option<Uuid>, index: Option<usize>) {
+        let moved = self.history.edit(
+            &mut self.project,
+            "Move in Outliner",
+            Aspects::structure([], []),
+            |p| (p.move_node(uuid, parent, index), Aspects::default()),
+        );
+        if moved {
+            self.changed();
+        }
+    }
+
+    pub fn set_group_open(&mut self, uuid: Uuid, open: bool) {
+        if let Some(OutlinerNode::Group { is_open, .. }) =
+            outliner::find_mut(&mut self.project.outliner, uuid)
+        {
+            *is_open = open;
+        }
+    }
+
+    // --------------------------------------------------------------- files --
+
+    pub fn project_dir(&self) -> Option<PathBuf> {
+        self.path
+            .as_ref()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+    }
+
+    pub fn request(&mut self, action: PendingAction) {
+        if self.history.is_dirty() {
+            self.pending = Some(action);
+        } else {
+            self.run(action);
+        }
+    }
+
+    fn run(&mut self, action: PendingAction) {
+        match action {
+            PendingAction::New(format) => self.new_project(format),
+            PendingAction::Open(path) => self.open_path(&path),
+            PendingAction::Quit => self.allow_close = true,
+        }
+    }
+
+    pub fn new_project(&mut self, format: &str) {
+        self.project = Project::new(format);
+        self.path = None;
+        self.reset_after_load();
+        self.camera = OrbitCamera::default();
+        if format == "java_block" {
+            self.camera.target = glam::Vec3::new(8.0, 8.0, 8.0);
+        }
+        let name = NEW_FORMATS
+            .iter()
+            .find(|(id, _)| *id == format)
+            .map_or(format, |f| f.1);
+        self.set_status(format!("New {name} project"));
+    }
+
+    pub fn open_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new().add_filter("Blockbench Model", &["bbmodel"]);
+        if let Some(dir) = self.project_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.request(PendingAction::Open(path));
+        }
+    }
+
+    pub fn open_path(&mut self, path: &Path) {
+        let start = std::time::Instant::now();
+        let result = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| bbmodel::parse(&text).map_err(|e| e.to_string()));
+        match result {
+            Ok(mut project) => {
+                if project.name.is_empty() {
+                    project.name = path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                }
+                self.project = project;
+                self.path = Some(path.to_path_buf());
+                self.reset_after_load();
+                self.frame_all();
+                self.set_status(format!(
+                    "Opened {} ({} elements) in {:.1} ms",
+                    path.display(),
+                    self.project.elements.len(),
+                    start.elapsed().as_secs_f64() * 1000.0
+                ));
+            }
+            Err(e) => self.set_status(format!("Could not open {}: {e}", path.display())),
+        }
+    }
+
+    fn reset_after_load(&mut self) {
+        self.history.clear();
+        self.selection.clear();
+        self.gizmo = GizmoState::default();
+        self.thumbnails = Thumbnails::default();
+        self.textures_changed();
+    }
+
+    pub fn save(&mut self) {
+        match self.path.clone() {
+            Some(path) => self.save_to(&path),
+            None => self.save_as(),
+        }
+    }
+
+    pub fn save_as(&mut self) {
+        let name = if self.project.name.is_empty() {
+            "model"
+        } else {
+            &self.project.name
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Blockbench Model", &["bbmodel"])
+            .set_file_name(format!("{name}.bbmodel"));
+        if let Some(dir) = self.project_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
+            self.save_to(&path);
+        }
+    }
+
+    fn save_to(&mut self, path: &Path) {
+        // Store computed box UVs in the faces, like Blockbench does.
+        let mut copy = self.project.clone();
+        for e in &mut copy.elements {
+            if let Some(c) = e.as_cube_mut() {
+                c.apply_box_uv();
+            }
+        }
+        match std::fs::write(path, bbmodel::compile(&copy, false)) {
+            Ok(()) => {
+                self.path = Some(path.to_path_buf());
+                self.history.mark_saved();
+                self.set_status(format!("Saved {}", path.display()));
+            }
+            Err(e) => self.set_status(format!("Could not save {}: {e}", path.display())),
+        }
+    }
+
+    pub fn import_texture_dialog(&mut self) {
+        let files = rfd::FileDialog::new()
+            .add_filter("PNG image", &["png"])
+            .pick_files();
+        for path in files.unwrap_or_default() {
+            self.import_texture(&path);
+        }
+    }
+
+    pub fn import_texture(&mut self, path: &Path) {
+        use base64::Engine;
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => return self.set_status(format!("Could not read {}: {e}", path.display())),
+        };
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            return self.set_status(format!("{} is not a valid image", path.display()));
+        };
+        let texture = Texture {
+            name: path
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: Some(path.display().to_string()),
+            source: Some(format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            )),
+            width: Some(img.width()),
+            height: Some(img.height()),
+            uv_width: Some(self.project.resolution.width),
+            uv_height: Some(self.project.resolution.height),
+            ..Default::default()
+        };
+        let apply_to_untextured = self.project.textures.is_empty();
+        let tid = texture.uuid;
+        let cubes: Vec<Uuid> = self.project.elements.iter().map(Element::uuid).collect();
+        self.history.edit(
+            &mut self.project,
+            "Add Texture",
+            Aspects::elements(cubes).with_textures(),
+            |p| {
+                p.textures.push(texture);
+                // First texture of a project: put it on every blank face,
+                // which is what users expect after importing a skin.
+                if apply_to_untextured {
+                    for e in &mut p.elements {
+                        if let Some(c) = e.as_cube_mut() {
+                            for f in c.faces.iter_mut() {
+                                if f.texture == FaceTexture::Blank {
+                                    f.texture = FaceTexture::Texture(tid);
+                                }
+                            }
+                        }
+                    }
+                }
+                ((), Aspects::default())
+            },
+        );
+        self.textures_changed();
+        self.set_status(format!("Imported texture {}", path.display()));
+    }
+
+    pub fn apply_texture_to_selection(&mut self, texture: Uuid) {
+        let ids = self.selected_elements();
+        if ids.is_empty() {
+            return;
+        }
+        self.history.edit(
+            &mut self.project,
+            "Apply Texture",
+            Aspects::elements(ids.clone()),
+            |p| {
+                for id in &ids {
+                    if let Some(c) = p.element_mut(*id).and_then(Element::as_cube_mut) {
+                        for f in c.faces.iter_mut() {
+                            if f.texture != FaceTexture::Disabled {
+                                f.texture = FaceTexture::Texture(texture);
+                            }
+                        }
+                    }
+                }
+                ((), Aspects::default())
+            },
+        );
+        self.changed();
+    }
+
+    pub fn remove_texture(&mut self, texture: Uuid) {
+        let cubes: Vec<Uuid> = self.project.elements.iter().map(Element::uuid).collect();
+        self.history.edit(
+            &mut self.project,
+            "Delete Texture",
+            Aspects::elements(cubes).with_textures(),
+            |p| {
+                p.textures.retain(|t| t.uuid != texture);
+                for e in &mut p.elements {
+                    if let Some(c) = e.as_cube_mut() {
+                        for f in c.faces.iter_mut() {
+                            if f.texture == FaceTexture::Texture(texture) {
+                                f.texture = FaceTexture::Blank;
+                            }
+                        }
+                    }
+                }
+                ((), Aspects::default())
+            },
+        );
+        self.textures_changed();
+    }
+
+    pub fn frame_all(&mut self) {
+        let bounds = if self.selection.is_empty() {
+            self.project.bounds()
+        } else {
+            crate::gizmo::selection_bounds(self)
+        };
+        if let Some((min, max)) = bounds {
+            self.camera.frame(min.into(), max.into());
+        }
+    }
+
+    // ------------------------------------------------------------------ UI --
+
+    fn title(&self) -> String {
+        let name = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("{} (unsaved)", self.project.name));
+        let dirty = if self.history.is_dirty() { "*" } else { "" };
+        format!("{name}{dirty} - Blockrust")
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let text_focus = ctx.memory(|m| m.focused().is_some());
+        let shortcut = |mods: Modifiers, key: Key| {
+            ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(mods, key)))
+        };
+        let cmd = Modifiers::COMMAND;
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+
+        if shortcut(cmd_shift, Key::Z) || shortcut(cmd, Key::Y) {
+            self.redo();
+        }
+        if shortcut(cmd, Key::Z) {
+            self.undo();
+        }
+        if shortcut(cmd_shift, Key::S) {
+            self.save_as();
+        } else if shortcut(cmd, Key::S) {
+            self.save();
+        }
+        if shortcut(cmd, Key::O) {
+            self.open_dialog();
+        }
+        if shortcut(cmd, Key::N) {
+            self.add_cube();
+        }
+        if shortcut(cmd, Key::G) {
+            self.add_group();
+        }
+        if text_focus {
+            return;
+        }
+        if shortcut(cmd, Key::D) {
+            self.duplicate_selection();
+        }
+        if shortcut(cmd, Key::A) {
+            self.select_all();
+        }
+        if shortcut(Modifiers::NONE, Key::Delete) || shortcut(Modifiers::NONE, Key::Backspace) {
+            self.delete_selection();
+        }
+        if shortcut(Modifiers::NONE, Key::F) {
+            self.frame_all();
+        }
+        if shortcut(Modifiers::NONE, Key::Escape) {
+            self.clear_selection();
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let files: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        for path in files {
+            match path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("bbmodel") => self.request(PendingAction::Open(path)),
+                Some("png") => self.import_texture(&path),
+                _ => self.set_status(format!("Unsupported file: {}", path.display())),
+            }
+        }
+    }
+
+    fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                ui.menu_button("New", |ui| {
+                    for (id, name) in NEW_FORMATS {
+                        if ui.button(*name).clicked() {
+                            self.request(PendingAction::New(id));
+                            ui.close();
+                        }
+                    }
+                });
+                if ui
+                    .add(egui::Button::new("Open…").shortcut_text("Ctrl+O"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_dialog();
+                }
+                ui.separator();
+                if ui
+                    .add(egui::Button::new("Save").shortcut_text("Ctrl+S"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.save();
+                }
+                if ui
+                    .add(egui::Button::new("Save As…").shortcut_text("Ctrl+Shift+S"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.save_as();
+                }
+                ui.separator();
+                if ui.button("Import Texture…").clicked() {
+                    ui.close();
+                    self.import_texture_dialog();
+                }
+                ui.separator();
+                if ui.button("Quit").clicked() {
+                    ui.close();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Edit", |ui| {
+                let undo = match self.history.undo_label() {
+                    Some(l) => format!("Undo {l}"),
+                    None => "Undo".into(),
+                };
+                if ui
+                    .add_enabled(
+                        self.history.can_undo(),
+                        egui::Button::new(undo).shortcut_text("Ctrl+Z"),
+                    )
+                    .clicked()
+                {
+                    self.undo();
+                    ui.close();
+                }
+                let redo = match self.history.redo_label() {
+                    Some(l) => format!("Redo {l}"),
+                    None => "Redo".into(),
+                };
+                if ui
+                    .add_enabled(
+                        self.history.can_redo(),
+                        egui::Button::new(redo).shortcut_text("Ctrl+Y"),
+                    )
+                    .clicked()
+                {
+                    self.redo();
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .add(egui::Button::new("Add Cube").shortcut_text("Ctrl+N"))
+                    .clicked()
+                {
+                    self.add_cube();
+                    ui.close();
+                }
+                if ui
+                    .add(egui::Button::new("Add Group").shortcut_text("Ctrl+G"))
+                    .clicked()
+                {
+                    self.add_group();
+                    ui.close();
+                }
+                let has_selection = !self.selection.is_empty();
+                if ui
+                    .add_enabled(
+                        has_selection,
+                        egui::Button::new("Duplicate").shortcut_text("Ctrl+D"),
+                    )
+                    .clicked()
+                {
+                    self.duplicate_selection();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        has_selection,
+                        egui::Button::new("Delete").shortcut_text("Del"),
+                    )
+                    .clicked()
+                {
+                    self.delete_selection();
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .add(egui::Button::new("Select All").shortcut_text("Ctrl+A"))
+                    .clicked()
+                {
+                    self.select_all();
+                    ui.close();
+                }
+            });
+            ui.menu_button("View", |ui| {
+                if ui.checkbox(&mut self.show_grid, "Grid").changed() {
+                    self.changed();
+                }
+                if ui
+                    .checkbox(&mut self.solid_view, "Solid (no textures)")
+                    .changed()
+                {
+                    self.changed();
+                }
+                if ui
+                    .add(egui::Button::new("Fit to View").shortcut_text("F"))
+                    .clicked()
+                {
+                    self.frame_all();
+                    ui.close();
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                ui.label(format!("Blockrust {}", env!("CARGO_PKG_VERSION")));
+                ui.label("A Rust port of Blockbench (GPL-3.0).");
+                ui.hyperlink_to("Source code", "https://github.com/ferronatin/Blockrust");
+                ui.hyperlink_to("Blockbench", "https://github.com/JannisX11/blockbench");
+            });
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(&self.status);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(format!("{:.2} ms/frame", self.frame_ms));
+                ui.separator();
+                ui.weak(format!(
+                    "{} elements · {} groups · {} textures · {} selected",
+                    self.project.elements.len(),
+                    self.project.groups.len(),
+                    self.project.textures.len(),
+                    self.selection.len()
+                ));
+                ui.separator();
+                ui.weak(&self.project.meta.model_format);
+            });
+        });
+    }
+
+    fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending.clone() else {
+            return;
+        };
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("unsaved_changes")).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.heading("Unsaved changes");
+            ui.label("The current project has unsaved changes. Save them first?");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    choice = Some(0);
+                }
+                if ui.button("Discard").clicked() {
+                    choice = Some(1);
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = Some(2);
+                }
+            });
+        });
+        match choice {
+            Some(0) => {
+                self.save();
+                self.pending = None;
+                if !self.history.is_dirty() {
+                    self.run(action);
+                }
+            }
+            Some(1) => {
+                self.pending = None;
+                self.run(action);
+            }
+            Some(2) => self.pending = None,
+            _ => {}
+        }
+        if self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+impl eframe::App for BlockrustApp {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let start = std::time::Instant::now();
+
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.allow_close
+            && self.history.is_dirty()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(PendingAction::Quit);
+        }
+
+        self.handle_dropped_files(&ctx);
+        self.shortcuts(&ctx);
+
+        egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("outliner")
+            .resizable(true)
+            .default_size(250.0)
+            .show(ui, |ui| crate::outliner_panel::show(self, ui));
+        egui::Panel::right("properties")
+            .resizable(true)
+            .default_size(280.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    crate::properties_panel::show(self, ui);
+                    ui.add_space(12.0);
+                    crate::textures_panel::show(self, ui);
+                });
+            });
+        egui::CentralPanel::no_frame().show(ui, |ui| crate::viewport_panel::show(self, ui, frame));
+
+        self.confirm_dialog(&ctx);
+        self.finish_idle_edit(&ctx);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
+        self.frame_ms = self.frame_ms * 0.9 + start.elapsed().as_secs_f32() * 1000.0 * 0.1;
+    }
+}
+
+fn apply_style(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        // Blockbench's accent blue.
+        let accent = egui::Color32::from_rgb(0x3e, 0x90, 0xff);
+        style.visuals.selection.bg_fill = accent.linear_multiply(0.6);
+        style.visuals.selection.stroke = egui::Stroke::new(1.0, accent);
+        style.visuals.hyperlink_color = accent;
+        style.visuals.panel_fill = egui::Color32::from_rgb(0x21, 0x25, 0x2b);
+        style.visuals.window_fill = egui::Color32::from_rgb(0x28, 0x2c, 0x34);
+        style.visuals.extreme_bg_color = egui::Color32::from_rgb(0x17, 0x19, 0x1d);
+        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    });
+}

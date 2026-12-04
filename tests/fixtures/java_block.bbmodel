@@ -1,0 +1,388 @@
+{
+	"meta": {
+		"format_version": "5.0",
+		"model_format": "java_block",
+		"box_uv": false
+	},
+	"name": "potted_plant",
+	"parent": "block/block",
+	"ambientocclusion": true,
+	"front_gui_light": false,
+	"visible_box": [
+		1,
+		1,
+		0
+	],
+	"variable_placeholders": "",
+	"variable_placeholder_buttons": [],
+	"unhandled_root_fields": {},
+	"resolution": {
+		"width": 16,
+		"height": 16
+	},
+	"elements": [
+		{
+			"name": "pot",
+			"box_uv": false,
+			"rescale": false,
+			"locked": false,
+			"render_order": "default",
+			"allow_mirror_modeling": true,
+			"from": [
+				5,
+				0,
+				5
+			],
+			"to": [
+				11,
+				6,
+				11
+			],
+			"autouv": 0,
+			"color": 0,
+			"origin": [
+				8,
+				0,
+				8
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 0
+				},
+				"east": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 0
+				},
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 0
+				},
+				"west": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 0
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 0,
+					"cullface": "up"
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 0
+				}
+			},
+			"type": "cube",
+			"uuid": "4fd58dbe-7bdc-468b-bafb-2c68774b15d7"
+		},
+		{
+			"name": "leaves",
+			"box_uv": false,
+			"rescale": true,
+			"locked": false,
+			"render_order": "default",
+			"allow_mirror_modeling": true,
+			"from": [
+				2,
+				6,
+				8
+			],
+			"to": [
+				14,
+				16,
+				8
+			],
+			"autouv": 0,
+			"color": 3,
+			"rotation": [
+				0,
+				45,
+				0
+			],
+			"origin": [
+				8,
+				8,
+				8
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1,
+					"rotation": 90
+				},
+				"east": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"west": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": null
+				}
+			},
+			"type": "cube",
+			"uuid": "bfeaa155-1a28-47b3-a4e4-e25a15fc899e"
+		},
+		{
+			"name": "leaves2",
+			"box_uv": false,
+			"rescale": true,
+			"locked": false,
+			"render_order": "default",
+			"allow_mirror_modeling": true,
+			"from": [
+				8,
+				6,
+				2
+			],
+			"to": [
+				8,
+				16,
+				14
+			],
+			"autouv": 0,
+			"color": 3,
+			"rotation": [
+				0,
+				45,
+				0
+			],
+			"origin": [
+				8,
+				8,
+				8
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"east": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"west": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": 1
+				}
+			},
+			"type": "cube",
+			"uuid": "7a86f7a2-43c7-4b9a-bd87-a86557b6fb7e"
+		}
+	],
+	"groups": [
+		{
+			"name": "plant",
+			"origin": [
+				8,
+				8,
+				8
+			],
+			"color": 0,
+			"uuid": "842e7fc2-2954-4a6e-b12a-a1f6d42fddbb",
+			"export": true,
+			"mirror_uv": false,
+			"isOpen": false,
+			"locked": false,
+			"visibility": true,
+			"autouv": 0,
+			"selected": false
+		}
+	],
+	"outliner": [
+		"4fd58dbe-7bdc-468b-bafb-2c68774b15d7",
+		{
+			"uuid": "842e7fc2-2954-4a6e-b12a-a1f6d42fddbb",
+			"isOpen": true,
+			"children": [
+				"bfeaa155-1a28-47b3-a4e4-e25a15fc899e",
+				"7a86f7a2-43c7-4b9a-bd87-a86557b6fb7e"
+			]
+		}
+	],
+	"textures": [
+		{
+			"path": "",
+			"name": "crate.png",
+			"folder": "block",
+			"namespace": "",
+			"id": "0",
+			"group": "",
+			"width": 16,
+			"height": 16,
+			"uv_width": 16,
+			"uv_height": 16,
+			"particle": false,
+			"use_as_default": false,
+			"layers_enabled": false,
+			"sync_to_project": "",
+			"render_mode": "default",
+			"render_sides": "auto",
+			"pbr_channel": "color",
+			"frame_time": 1,
+			"frame_order_type": "loop",
+			"frame_order": "",
+			"frame_interpolate": false,
+			"visible": true,
+			"internal": true,
+			"saved": false,
+			"uuid": "1d87cec3-1f72-46ab-b961-fd925d39d0a8",
+			"source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAtElEQVR4XmPM81L7/+7TDwZygBAfBwMLSDOIoSEnQpIZNx69YQDpZQLpAmkGCRALQGphFoINIMUQZM0gADeAGEPQNYMAC4h49eEL3PWg8EDmIwNscmADxAR4MLyPbBs2m0HgzpMPEAOwAeSAxRdDKGFADsBpAMzZhKIYIxBhADnA8AUsRiDiCjAQQJcDBSKKF/BpxpVO4AYQ0gwD6GECNoBYzdgMYQEFEChXHbvyhORYBOkFAFLSZBubCSJ4AAAAAElFTkSuQmCC"
+		},
+		{
+			"path": "",
+			"name": "leaves.png",
+			"folder": "block",
+			"namespace": "",
+			"id": "1",
+			"group": "",
+			"width": 16,
+			"height": 16,
+			"uv_width": 16,
+			"uv_height": 16,
+			"particle": false,
+			"use_as_default": false,
+			"layers_enabled": false,
+			"sync_to_project": "",
+			"render_mode": "default",
+			"render_sides": "auto",
+			"pbr_channel": "color",
+			"frame_time": 1,
+			"frame_order_type": "loop",
+			"frame_order": "",
+			"frame_interpolate": false,
+			"visible": true,
+			"internal": true,
+			"saved": false,
+			"uuid": "fa529ba3-fe3b-4ada-bcf2-0724d953ee26",
+			"source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA20lEQVR4XpVSywrCMBBcwS/a8xz8HD+mKoqKBxFEFBVB1IIPPCjWqzc/R1ZqExqbNG0HcpnMbmZnQ1QCGLAUynCxRdg6uBELbilfx4OFPkRR41WzXrEZipqJDncWeqsKBCzYJF0xY8E03zLWJcYxoe3iVFDoCkoXofdfjKtyO1Y82ixYVrSWBbosCDMvBY4t5K20Sjg4e9xioebre0Qu+FZnjbvKaY5deqGTxz6TS4sFBxYMDR4dd1iYO3jFWd9cz14F8fp/ejz9gWHCEp/C5uYoOBp5RGozRkYaX3Oxb2fV4G6uAAAAAElFTkSuQmCC"
+		}
+	],
+	"display": {
+		"gui": {
+			"rotation": [
+				30,
+				225,
+				0
+			],
+			"scale": [
+				0.625,
+				0.625,
+				0.625
+			]
+		}
+	}
+}

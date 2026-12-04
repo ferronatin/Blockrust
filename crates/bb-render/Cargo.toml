@@ -1,0 +1,21 @@
+[package]
+name = "bb-render"
+description = "Blockrust viewport renderer (wgpu): cube meshes, textures, grid, selection, picking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bb-core.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+base64.workspace = true
+image.workspace = true
+pollster.workspace = true
+# Must match the wgpu version used by egui-wgpu.
+wgpu = { version = "30", default-features = false, features = ["wgsl", "std"] }
+
+[dev-dependencies]
+bb-formats.workspace = true
+wgpu = { version = "30", features = ["gles", "vulkan"] }

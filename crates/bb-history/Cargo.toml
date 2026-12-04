@@ -1,0 +1,10 @@
+[package]
+name = "bb-history"
+description = "Blockrust undo/redo: edits record the before/after state of the parts they touch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bb-core.workspace = true

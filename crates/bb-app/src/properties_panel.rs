@@ -1,0 +1,241 @@
+//! Properties of the selected element or group (Blockbench's "Element" panel).
+
+use bb_core::{Uuid, Vec3d};
+use bb_history::Aspects;
+use eframe::egui::{self, Color32, DragValue, RichText};
+
+use crate::app::BlockrustApp;
+
+const AXIS: [(&str, Color32); 3] = [
+    ("X", Color32::from_rgb(0xf5, 0x3d, 0x4f)),
+    ("Y", Color32::from_rgb(0x4c, 0xd9, 0x5d)),
+    ("Z", Color32::from_rgb(0x3d, 0x8b, 0xf5)),
+];
+
+/// Removes floating point noise such as 14.500000000000002 left by dragging.
+fn tidy(v: f64) -> f64 {
+    (v * 1e5).round() / 1e5
+}
+
+fn vec3(ui: &mut egui::Ui, v: &mut Vec3d, speed: f64) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        for (i, (label, color)) in AXIS.iter().enumerate() {
+            ui.label(RichText::new(*label).color(*color).small());
+            if ui
+                .add(
+                    DragValue::new(&mut v[i])
+                        .speed(speed)
+                        .max_decimals(4)
+                        .min_decimals(0),
+                )
+                .changed()
+            {
+                v[i] = tidy(v[i]);
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
+    ui.heading("Element");
+    ui.separator();
+    match app.selection.as_slice() {
+        [] => {
+            ui.weak("Nothing selected. Click a cube in the viewport or the outliner.");
+            project_props(app, ui);
+        }
+        [one] => {
+            let id = *one;
+            if app
+                .project
+                .element(id)
+                .is_some_and(|e| e.as_cube().is_some())
+            {
+                cube_props(app, ui, id);
+            } else if app.project.group(id).is_some() {
+                group_props(app, ui, id);
+            } else if let Some(e) = app.project.element(id) {
+                ui.label(format!("{} ({})", e.name(), e.kind()));
+                ui.weak("Editing this element type is not supported yet. It is kept unchanged when saving.");
+            }
+        }
+        many => {
+            ui.label(format!("{} items selected", many.len()));
+        }
+    }
+}
+
+fn project_props(app: &mut BlockrustApp, ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    ui.strong("Project");
+    let mut name = app.project.name.clone();
+    let mut res = [app.project.resolution.width, app.project.resolution.height];
+    let mut box_uv = app.project.meta.box_uv;
+    let mut changed = false;
+    egui::Grid::new("project_props")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Name");
+            changed |= ui.text_edit_singleline(&mut name).changed();
+            ui.end_row();
+            ui.label("Format");
+            ui.label(&app.project.meta.model_format);
+            ui.end_row();
+            ui.label("Texture size");
+            ui.horizontal(|ui| {
+                changed |= ui
+                    .add(DragValue::new(&mut res[0]).range(1.0..=4096.0).speed(1))
+                    .changed();
+                ui.label("×");
+                changed |= ui
+                    .add(DragValue::new(&mut res[1]).range(1.0..=4096.0).speed(1))
+                    .changed();
+            });
+            ui.end_row();
+            ui.label("Box UV");
+            changed |= ui.checkbox(&mut box_uv, "").changed();
+            ui.end_row();
+        });
+    if changed {
+        app.begin_edit("Project Settings", Aspects::default().with_project());
+        app.project.name = name;
+        app.project.resolution.width = res[0];
+        app.project.resolution.height = res[1];
+        app.project.meta.box_uv = box_uv;
+        app.changed();
+    }
+}
+
+#[allow(clippy::needless_range_loop)] // the three axes are clearer as indices
+fn cube_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
+    let Some(before) = app.project.element(id).and_then(|e| e.as_cube()).cloned() else {
+        return;
+    };
+    let mut c = before.clone();
+    let java = app.project.rotates_cubes_like_java();
+
+    egui::Grid::new("cube_props")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Name");
+            ui.text_edit_singleline(&mut c.name);
+            ui.end_row();
+
+            ui.label("Size");
+            let mut size = c.size();
+            if vec3(ui, &mut size, 0.1) {
+                for i in 0..3 {
+                    c.to[i] = tidy(c.from[i] + size[i]);
+                }
+            }
+            ui.end_row();
+
+            ui.label("Position");
+            let mut pos = c.from;
+            if vec3(ui, &mut pos, 0.1) {
+                // Moving the cube carries its pivot along, like the move tool.
+                for i in 0..3 {
+                    let d = pos[i] - c.from[i];
+                    c.from[i] = tidy(c.from[i] + d);
+                    c.to[i] = tidy(c.to[i] + d);
+                    c.origin[i] = tidy(c.origin[i] + d);
+                }
+            }
+            ui.end_row();
+
+            ui.label("Pivot");
+            vec3(ui, &mut c.origin, 0.1);
+            ui.end_row();
+
+            ui.label("Rotation");
+            vec3(ui, &mut c.rotation, if java { 22.5 / 10.0 } else { 0.5 });
+            ui.end_row();
+
+            ui.label("Inflate");
+            if ui
+                .add(DragValue::new(&mut c.inflate).speed(0.05).max_decimals(4))
+                .changed()
+            {
+                c.inflate = tidy(c.inflate);
+            }
+            ui.end_row();
+
+            ui.label("Options");
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut c.box_uv, "Box UV");
+                ui.checkbox(&mut c.mirror_uv, "Mirror UV");
+                ui.checkbox(&mut c.shade, "Shade");
+                if java {
+                    ui.checkbox(&mut c.rescale, "Rescale");
+                }
+            });
+            ui.end_row();
+
+            if c.box_uv {
+                ui.label("UV Offset");
+                ui.horizontal(|ui| {
+                    ui.add(DragValue::new(&mut c.uv_offset[0]).speed(0.2));
+                    ui.add(DragValue::new(&mut c.uv_offset[1]).speed(0.2));
+                });
+                ui.end_row();
+            }
+        });
+
+    if java && c.rotation != before.rotation {
+        // Java block models only allow one axis and multiples of 22.5°
+        // between -45 and 45 (Blockbench enforces this too).
+        let changed_axis = (0..3)
+            .find(|i| c.rotation[*i] != before.rotation[*i])
+            .unwrap_or(0);
+        for i in 0..3 {
+            if i != changed_axis {
+                c.rotation[i] = 0.0;
+            }
+        }
+        let v = c.rotation[changed_axis].clamp(-45.0, 45.0);
+        c.rotation[changed_axis] = (v / 22.5).round() * 22.5;
+    }
+
+    if c != before {
+        app.begin_edit("Change Element", Aspects::elements([id]));
+        if let Some(target) = app.project.element_mut(id).and_then(|e| e.as_cube_mut()) {
+            *target = c;
+        }
+        app.changed();
+    }
+}
+
+fn group_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
+    let Some(before) = app.project.group(id).cloned() else {
+        return;
+    };
+    let mut g = before.clone();
+    egui::Grid::new("group_props")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Name");
+            ui.text_edit_singleline(&mut g.name);
+            ui.end_row();
+            ui.label("Pivot");
+            vec3(ui, &mut g.origin, 0.1);
+            ui.end_row();
+            ui.label("Rotation");
+            vec3(ui, &mut g.rotation, 0.5);
+            ui.end_row();
+        });
+    if !app.project.is_bone_rig() {
+        ui.weak("In this format groups are folders: pivot and rotation do not move the cubes.");
+    }
+    if g != before {
+        app.begin_edit("Change Group", Aspects::groups([id]));
+        if let Some(target) = app.project.group_mut(id) {
+            *target = g;
+        }
+        app.changed();
+    }
+}
