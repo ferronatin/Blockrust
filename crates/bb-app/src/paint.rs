@@ -23,14 +23,16 @@ pub enum PaintTool {
     Eraser,
     Fill,
     Picker,
+    Select,
 }
 
 impl PaintTool {
-    pub const ALL: [PaintTool; 4] = [
+    pub const ALL: [PaintTool; 5] = [
         PaintTool::Brush,
         PaintTool::Eraser,
         PaintTool::Fill,
         PaintTool::Picker,
+        PaintTool::Select,
     ];
 
     pub fn label(self) -> &'static str {
@@ -39,6 +41,7 @@ impl PaintTool {
             PaintTool::Eraser => "Eraser",
             PaintTool::Fill => "Fill",
             PaintTool::Picker => "Picker",
+            PaintTool::Select => "Select",
         }
     }
 
@@ -48,6 +51,7 @@ impl PaintTool {
             PaintTool::Eraser => "E",
             PaintTool::Fill => "G",
             PaintTool::Picker => "I",
+            PaintTool::Select => "M",
         }
     }
 }
@@ -74,6 +78,12 @@ pub struct PaintState {
     pub opacity: f32,
     /// Fill tolerance per channel (0..=255).
     pub tolerance: u8,
+    pub shape: bb_texture::BrushShape,
+    /// 0..=1, round brushes only.
+    pub softness: f32,
+    /// Rectangle selection `[x0, y0, x1, y1)` on a texture; tools stay inside it.
+    pub selection: Option<(Uuid, bb_texture::ClipRect)>,
+    select_start: Option<(Uuid, (i64, i64))>,
     canvases: HashMap<Uuid, CanvasEntry>,
     /// Selected layer per texture (index into the canvas layers).
     pub active_layer: HashMap<Uuid, usize>,
@@ -90,6 +100,10 @@ impl Default for PaintState {
             size: 1,
             opacity: 1.0,
             tolerance: 0,
+            shape: bb_texture::BrushShape::Square,
+            softness: 0.0,
+            selection: None,
+            select_start: None,
             canvases: HashMap::new(),
             active_layer: HashMap::new(),
             stroke: None,
@@ -111,13 +125,21 @@ impl PaintState {
         self.stroke.is_some()
     }
 
-    fn brush(&self) -> BrushSettings {
+    fn brush(&self, texture: Uuid) -> BrushSettings {
         BrushSettings {
             color: self.color.to_srgba_unmultiplied(),
             size: self.size,
             opacity: self.opacity,
             eraser: self.tool == PaintTool::Eraser,
+            shape: self.shape,
+            softness: self.softness,
+            clip: self.clip_for(texture),
         }
+    }
+
+    /// The selection rectangle, if it belongs to `texture`.
+    pub fn clip_for(&self, texture: Uuid) -> Option<bb_texture::ClipRect> {
+        self.selection.filter(|(t, _)| *t == texture).map(|(_, r)| r)
     }
 
     pub fn layer_of(&self, texture: Uuid) -> usize {
@@ -235,7 +257,7 @@ fn apply_at(app: &mut BlockrustApp, texture: Uuid, px: (i64, i64), first: bool) 
     }
     let last = stroke.last;
     stroke.last = px;
-    let brush = app.paint.brush();
+    let brush = app.paint.brush(texture);
     let tolerance = app.paint.tolerance;
     let layer_index = app.paint.layer_of(texture);
     let Some(entry) = app.paint.canvases.get_mut(&texture) else {
@@ -254,7 +276,7 @@ fn apply_at(app: &mut BlockrustApp, texture: Uuid, px: (i64, i64), first: bool) 
             } else {
                 brush.color
             };
-            entry.canvas.fill(layer, px.0, px.1, color, tolerance);
+            entry.canvas.fill_clipped(layer, px.0, px.1, color, tolerance, brush.clip);
         }
         _ => return,
     }
@@ -332,10 +354,31 @@ pub fn uv_canvas_interact(
     texture: Uuid,
 ) {
     let pressed = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+    if !ensure_canvas(app, texture) {
+        return;
+    }
+    draw_selection(app, ui, tf, texture);
     let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else {
         return;
     };
-    if !ensure_canvas(app, texture) {
+    if app.paint.tool == PaintTool::Select {
+        let (u, v) = tf.to_uv(pos);
+        let Some(px) = uv_to_pixel(app, texture, [u, v]) else { return };
+        if pressed {
+            let start = match app.paint.select_start {
+                Some((t, s)) if t == texture => s,
+                _ => {
+                    app.paint.select_start = Some((texture, px));
+                    px
+                }
+            };
+            let rect = [start.0.min(px.0), start.1.min(px.1), start.0.max(px.0) + 1, start.1.max(px.1) + 1];
+            app.paint.selection = Some((texture, rect));
+        } else if app.paint.select_start.take().is_some()
+            && let Some((_, [x0, y0, x1, y1])) = app.paint.selection
+        {
+            app.set_status(format!("Selected {}×{} px: tools stay inside, Del clears, Esc deselects", x1 - x0, y1 - y0));
+        }
         return;
     }
     let (u, v) = tf.to_uv(pos);
@@ -356,16 +399,33 @@ pub fn uv_canvas_interact(
             (px.0 + start + size) as f64 * sx,
             (px.1 + start + size) as f64 * sy,
         );
-        ui.painter().rect_stroke(
-            egui::Rect::from_two_pos(a, b),
-            0.0,
-            egui::Stroke::new(1.0, Color32::WHITE),
-            egui::StrokeKind::Middle,
-        );
+        let r = egui::Rect::from_two_pos(a, b);
+        let stroke = egui::Stroke::new(1.0, Color32::WHITE);
+        if app.paint.shape == bb_texture::BrushShape::Round && app.paint.tool != PaintTool::Fill {
+            ui.painter().circle_stroke(r.center(), r.width() / 2.0, stroke);
+        } else {
+            ui.painter().rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+        }
     }
     if pressed {
         let first = app.paint.stroke.is_none();
         apply_at(app, texture, px, first);
+    }
+}
+
+/// Dashed outline of the selection rectangle.
+fn draw_selection(app: &BlockrustApp, ui: &egui::Ui, tf: UvTransform, texture: Uuid) {
+    let Some([x0, y0, x1, y1]) = app.paint.clip_for(texture) else { return };
+    let (Some(t), Some(canvas)) = (app.project.texture(texture), app.paint.canvas(texture)) else { return };
+    let (uw, uh) = app.project.uv_size(Some(t));
+    let (sx, sy) = (uw / canvas.width as f64, uh / canvas.height as f64);
+    let a = tf.to_screen(x0 as f64 * sx, y0 as f64 * sy);
+    let b = tf.to_screen(x1 as f64 * sx, y1 as f64 * sy);
+    let rect = egui::Rect::from_two_pos(a, b);
+    let painter = ui.painter();
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
+    for w in corners.windows(2) {
+        painter.extend(egui::Shape::dashed_line(&[w[0], w[1]], egui::Stroke::new(1.5, Color32::WHITE), 4.0, 3.0));
     }
 }
 
@@ -379,7 +439,7 @@ pub fn viewport_interact(
 ) -> bool {
     let pressed = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
     let shift = ui.input(|i| i.modifiers.shift);
-    if !pressed || shift {
+    if !pressed || shift || app.paint.tool == PaintTool::Select {
         return app.paint.stroke.is_some();
     }
     let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
@@ -420,6 +480,21 @@ pub fn take_gpu_updates(app: &mut BlockrustApp) -> Vec<(Uuid, image::RgbaImage)>
 
 /// Tool buttons, color, size and opacity (shown in the texture view header).
 pub fn toolbar(app: &mut BlockrustApp, ui: &mut egui::Ui) {
+    if matches!(app.paint.tool, PaintTool::Brush | PaintTool::Eraser) {
+        if app.paint.shape == bb_texture::BrushShape::Round {
+            ui.add(egui::Slider::new(&mut app.paint.softness, 0.0..=1.0).text("Softness").fixed_decimals(2));
+        }
+        egui::ComboBox::from_id_salt("brush_shape")
+            .width(70.0)
+            .selected_text(match app.paint.shape {
+                bb_texture::BrushShape::Square => "Square",
+                bb_texture::BrushShape::Round => "Round",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.paint.shape, bb_texture::BrushShape::Square, "Square");
+                ui.selectable_value(&mut app.paint.shape, bb_texture::BrushShape::Round, "Round");
+            });
+    }
     ui.add(
         egui::Slider::new(&mut app.paint.opacity, 0.0..=1.0)
             .text("Opacity")
@@ -585,5 +660,18 @@ pub fn shortcuts(app: &mut BlockrustApp, ctx: &egui::Context) {
     }
     if key(egui::Key::I) {
         app.paint.tool = PaintTool::Picker;
+    }
+    if key(egui::Key::M) {
+        app.paint.tool = PaintTool::Select;
+    }
+    if key(egui::Key::Escape) {
+        app.paint.selection = None;
+    }
+    // In Paint mode Delete acts on pixels, never on elements.
+    if key(egui::Key::Delete) || key(egui::Key::Backspace) {
+        if let Some((texture, rect)) = app.paint.selection {
+            edit_canvas(app, texture, "Delete Pixels", |c, layer| c.clear_rect(*layer, rect));
+            app.paint.gpu_dirty.push(texture);
+        }
     }
 }
