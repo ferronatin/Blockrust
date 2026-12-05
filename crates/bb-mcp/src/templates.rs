@@ -1408,7 +1408,7 @@ fn block(c: &Ctx, build: &str) -> Res<Built> {
                     })
                     .collect();
             }
-            let face = json!({"art": brace, "colors": {"f": "dark"}, "at": [0, 0]});
+            let face = json!({"art": brace, "colors": {"f": "trim"}, "at": [0, 0]});
             vec![with(
                 full("planks"),
                 json!({"faces": {"north": face, "south": face, "east": face, "west": face, "up": face, "down": face}}),

@@ -1,0 +1,16 @@
+{
+  "name": "Red Fox",
+  "description": "Template quadruped/wolf turned into a fox: orange fur, white belly and muzzle, dark socks, big ears, a bushy tail with a white tip; walk, idle, graze, look and wag.",
+  "template": "quadruped",
+  "build": "wolf",
+  "palette": {"main": "#e07a2e", "belly": "#f6ead8", "dark": "#3a2418", "white": "#f6ead8"},
+  "face": "normal",
+  "parts": [
+    {"name": "ear_right", "shapes": [{"name": "ear", "type": "box", "from": [1, 15, -8], "to": [3, 18, -7], "color": "main", "material": "fur", "faces": {"north": {"art": ["..", "d.", "dd"], "colors": {"d": "dark"}, "at": [0, 0]}}}]},
+    {"name": "tail", "shapes": [
+      {"name": "tail", "type": "box", "from": [-1.5, 3, 7], "to": [1.5, 12, 10], "color": "main", "material": "fur", "rotation": [40, 0, 0], "origin": [0, 12, 8],
+        "markings": {"type": "socks", "color": "white", "amount": 0.9}}
+    ]}
+  ],
+  "extra_animations": [{"name": "wag", "preset": "wag", "tail": ["tail"]}]
+}

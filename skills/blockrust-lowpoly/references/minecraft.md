@@ -9,6 +9,11 @@ into one atlas with Minecraft's UV layouts.
 Make original designs. Take inspiration from the game's look, but don't copy
 Mojang's textures or mobs pixel for pixel.
 
+**The fastest route to a model that looks right: start from a template**
+(below), change colours, face and markings, add a few parts, then let
+`review_model` (it also rides along with every build) tell you what still
+looks off.
+
 ## Kinds
 
 | kind | edition (default) | format | coordinates | UV |
@@ -20,6 +25,55 @@ Mojang's textures or mobs pixel for pixel.
 Java rules (checked): a box rotates on **one axis**, by **-45, -22.5, 22.5 or 45**
 degrees; everything stays inside `-16..32`; Java blocks/items **cannot be
 animated** (use an entity, or `edition: bedrock` for animated items).
+
+## Templates (start here)
+
+A template is a ready-made body with vanilla proportions, a face, painted
+mob lighting and fitting animations. Customise it instead of starting from
+an empty spec:
+
+```json
+{"name": "Mushroom Cow", "template": "quadruped", "build": "cow",
+ "palette": {"main": "#b8312f", "belly": "#e8d8c4"},
+ "face": "cute", "markings": {"type": "spots", "color": "white"},
+ "parts": [
+   {"name": "head", "add_shapes": [{"type": "box", "from": [-1, 23, -13], "to": [1, 25, -11], "color": "white", "material": "solid"}]},
+   {"name": "mushroom", "parent": "body", "pivot": [2, 20, 2], "shapes": [{"type": "box", "from": [0, 20, 0], "to": [4, 23, 4], "color": "main", "material": "solid", "faces": {"up": {"art": [".w..", "...w", "w...", "..w."], "colors": {"w": "white"}}}}]}
+ ],
+ "remove": ["tail"],
+ "extra_animations": [{"name": "wag", "preset": "wag", "tail": ["tail"]}]}
+```
+
+| template | builds | what you get |
+| --- | --- | --- |
+| `quadruped` | `pig`, `cow`, `wolf`, `cat`, `bear` | body, head with face and snout, ears, 4 legs, tail; walk, idle, graze, look_around |
+| `biped` | `humanoid`, `villager`, `chibi`, `golem` | head (hair cap), body, arms, legs; walk, idle, attack |
+| `bird` | `chicken`, `parrot` | feathered body, head, beak, wings, legs, tail; walk, fly, idle |
+| `fish` | `cod`, `tropical` | scaled body, head with side eyes, tail and fins; swim, idle |
+| `insect` | `bee`, `spider` | striped body + glass wings / 8 splayed legs; fly or walk, idle, attack |
+| `slime` | `slime` | cute cube; hop, idle |
+| `item` | `sword`, `pickaxe`, `axe`, `shovel`, `hoe`, `gem` | original 16×16 sprite with outline, light edge and handle, handheld display |
+| `block` | `crate`, `machine`, `pillar`, `chest`, `plant`, `slab`, `stairs`, `ore` | full block / furniture / crossed-plane plant |
+
+Template keys:
+- `build`: the variant (default: the first one).
+- `palette` roles, all optional (missing ones are derived from `main`):
+  `main`, `dark` (limbs, shading), `belly` (underside, snout), `accent`
+  (beak, guard, ore, flowers), `eye` (glowing eyes), `ink` (pupils), `white`,
+  `nose`, `horn`, `hair`, `trim` (outline/darkest), `wood`, `wood_dark`.
+- `face`: `normal`, `cute` (big eyes + blush), `angry` (brows), `sleepy`,
+  `glow` (eye-colour eyes: spiders, golems, spirits), `beady` (1 px), `none`.
+- `material`: the coat (default per build: `hide`, `fur`, `feathers`,
+  `scales`, `skin`...). `markings` and `belly` (true/false) as below.
+- `parts`: merged **by name** with the template's parts: keys you give
+  replace the template's, `shapes` replaces the shapes, `add_shapes` appends;
+  new names add parts. `remove`: part names to drop.
+- `animations` replaces the template's; `extra_animations` adds to them.
+
+Template part names: `body`, `head`, `ear_right`/`ear_left`,
+`leg_front_right`... (quadrupeds), `leg_right`/`leg_left`,
+`arm_right`/`arm_left` (bipeds), `wing_right`/`wing_left`, `tail`, `fin_*`.
+Mirrored parts (`_left`) come from `mirror_x` on the `_right` part.
 
 ## Top level
 
@@ -80,6 +134,20 @@ vanilla legs and arms.
 - Faces of the same size and material share their pixels (like a block that
   uses one texture on every side); set `"vary_faces": true` for variety.
 
+**Mob textures** (what makes an entity look vanilla instead of like a dirt
+block with a face):
+- `shading`: painted lighting, on by default for entities (lighter top,
+  bright rim on the top row of side faces, darker lower rows and underside).
+  `"none"` turns it off (glass, wings), a number scales it (0.5 softer).
+- `belly`: `"belly"` or `{"color": "belly", "height": 0.35}`: lighter
+  underside and lower sides with a dithered edge.
+- `markings`: one or a list of `{"type": ..., "color": ..., "amount": 1}`:
+  `spots` (cow patches), `bands` (bee/tiger stripes across the body),
+  `back` (dorsal stripe), `speckles`, `socks` (darker feet), `cap` (hair or
+  a cap: the top, upper sides, more at the back, ragged fringe).
+- `transparent: true`: start the faces empty (only `art` shows): flowers,
+  crossed-plane plants, decals.
+
 ### sprite (items)
 
 ```json
@@ -115,9 +183,13 @@ it in a hand bone to hold it.
 | `wool` | woven fabric | |
 | `metal` | brushed metal: light top, dark bottom, glint | |
 | `gem` | diagonal facets | |
-| `fur` | short vertical strokes | |
+| `hide` | smooth mob skin, soft patches (pigs, cows, frogs) | |
+| `fur` | soft vertical clumps of strands (wolves, cats, bears) | |
+| `feathers` | overlapping feather rows with shadowed edges | |
 | `scales` | overlapping scales | |
-| `skin` | almost flat | |
+| `chitin` | glossy plates with a highlight and seams (insects, shells) | |
+| `cloth` | fine weave with seams (shirts, robes, capes) | |
+| `skin` | almost flat (faces, hands) | |
 | `glass` | framed, with streaks | |
 | `checker`, `stripes` | two-colour patterns | second colour |
 | `gradient` | light top to dark bottom | |
@@ -135,11 +207,15 @@ the bones it drives. Explicit `bones` merge on top of the preset.
 
 | preset | what it does | needs |
 | --- | --- | --- |
-| `walk`, `run` | limbs swing (quadrupeds in diagonal pairs, bipeds alternate, arms opposite to legs), body bobs, head nods, tail sways with lag | `legs` (+ `arms`, `body`, `head`, `tail`) |
-| `idle` | breathing, head looks around, arms and tail sway, wings rest | any of `body`, `head`, `arms`, `tail`, `wings` |
+| `walk`, `run` | limbs swing (quadrupeds in diagonal pairs, bipeds alternate, arms opposite to legs), body bobs, bipeds sway their hips, head nods, ears and tail lag behind | `legs` (+ `arms`, `body`, `head`, `tail`, `ears`; `axis: "y"` for sideways legs like spiders) |
+| `idle` | breathing, head looks around, arms and tail sway, ears flick, wings and fins rest | any of `body`, `head`, `arms`, `tail`, `ears`, `wings`, `fins` |
+| `graze` | head down to the ground, two nibbles, back up; tail swishes | `head` (+ `body`, `tail`) |
+| `wag` | fast tail wag, segments lag | `tail` |
+| `swim` | body sways, tail whips opposite a beat late, fins paddle | `body` (+ `tail`, `fins`) |
+| `sit` | sits down and stays (front legs straight, back legs folded) | `body`, `legs` (+ `head`) |
 | `look` | head turns left and right | `head` |
 | `fly` | wings flap, body bobs, legs tucked | `wings` (+ `body`, `legs`) |
-| `attack` | wind-up and strike with the right arm (or a head lunge) | `arms` or `head` (+ `body`) |
+| `attack` | anticipation (wind-up with a body twist), a fast strike that overshoots, settle; or a head lunge | `arms` or `head` (+ `body`) |
 | `swing` | weapon swing of a held item bone | `bones` or `arms` |
 | `hop` | squash, jump, stretch, land (slimes, frogs) | `body` |
 | `spin`, `bob`, `showcase` | turntable spin / float for items and blocks | `bones` or `body` |
@@ -182,17 +258,56 @@ walk cycles last 0.8–1.2 s, idles 2–4 s with subtle breathing, attacks
 0.4–0.7 s. Every mob gets `idle` and `walk`; add `attack`, `fly`, `look`
 or `hop` when they fit.
 
-## Checking and shipping
+## Animated textures
 
-1. `render_preview` with `views: ["front", "three_quarter", "back"]`. Items
+`"texture_animation": {"effect": "glow", "frames": 8, "frametime": 2}` makes
+the texture a flipbook (`.png` strip + `.png.mcmeta`) in Java packs and
+GeckoLib: works on Java items and blocks, which cannot move. Effects:
+`glow` (bright/saturated pixels pulse: ores, gems, runes), `pulse` (whole
+texture), `shimmer` (a glint sweeps across: blades), `hue` (rainbow),
+`flicker` (fire, lanterns). Options: `only` (`bright` or `all`),
+`strength`, `interpolate`.
+
+## Reference images
+
+When the user shares a picture, call `palette_from_image` (a file path or
+base64) for its exact colours mapped to template roles, then read the
+proportions from the image yourself.
+
+## Checking
+
+1. Every `build_model` / `edit_model` result has a `review` (score 0-100 and
+   findings); `review_model` gives the full report. Fix `problem`s, then
+   `warning`s (flat or noisy textures, low contrast, a mob without a face,
+   pivots away from joints, z-fighting, floating cubes, sinking into the
+   ground, limbs that never move). Aim for 90+.
+2. `render_preview` with `views: ["front", "three_quarter", "back"]`. Items
    and Java blocks are shown from the south like the game's inventory.
-2. Items/blocks: `render_preview` with `display: "gui"` and
+3. Items/blocks: `render_preview` with `display: "gui"` and
    `display: "thirdperson_righthand"` to check how they sit in slots and hands.
-3. Entities: render each animation as a contact sheet.
-4. Ship it:
-   - `export_model` `java_resource_pack` (folder + `.zip`: model, texture,
-     `items/<id>.json` for 1.21.4+, blockstate for blocks, `pack.mcmeta`).
-   - `export_model` `bedrock_addon` (folder + `.mcaddon`: resource pack with
-     geometry, texture, animations, client entity, names; behaviour pack with a
-     wandering mob and its spawn egg).
-   - `save_model` for the `.bbmodel` (opens in Blockrust and Blockbench).
+4. Entities: render each animation as a contact sheet.
+
+## Variants and sets
+
+`make_variants` builds several versions at once and previews them side by
+side: colour variants and rarities (`"variants": [{"name": "Frost Sword",
+"palette": {"main": "#9fe3ff"}}, ...]`, any spec key can change), a full
+tool set from one material (`"set": "tools", "material_name": "ruby",
+"palette": {...}`), or block states (each variant gets a `"state"`, export
+with `"property": "open"` → one blockstate with `open=closed`/`open=open`).
+`export` packs them all together.
+
+## Shipping
+
+- `java_resource_pack`: folder + `.zip` (model, texture [+ `.mcmeta`],
+  `items/<id>.json` for 1.21.4+, blockstate for blocks, `pack.mcmeta`).
+- `bedrock_addon`: folder + `.mcaddon`. Mobs: geometry, texture, animations,
+  client entity, wandering AI and spawn egg. **Items become attachables**:
+  the 3D model shows in the hand and plays its animations (animated swords
+  and wands on Bedrock).
+- `geckolib`: assets for a Fabric/Forge/NeoForge mod with GeckoLib 4 plus
+  Model/Renderer/Entity or Item classes: **animated mobs and animated items
+  on Java**.
+- `gltf` / `glb`: Blender, Unity, Godot, three.js, with bones and baked
+  animations (16 px = 1 m).
+- `save_model`: the `.bbmodel` (opens in Blockrust and Blockbench).

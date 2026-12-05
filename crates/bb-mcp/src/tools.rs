@@ -73,6 +73,22 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         "mc_mini_golem",
         include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/mini_golem.json"),
     ),
+    (
+        "mc_mushroom_cow",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/mushroom_cow.json"),
+    ),
+    (
+        "mc_red_fox",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/red_fox.json"),
+    ),
+    (
+        "mc_knight",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/knight.json"),
+    ),
+    (
+        "mc_frost_sword",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/frost_sword.json"),
+    ),
 ];
 
 /// Result content of a tool call.

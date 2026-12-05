@@ -15,18 +15,19 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Blockrust builds Minecraft-style models (blocks, items, swords, mobs with pixel-art textures, box UV, \
-animation presets, Java resource packs and Bedrock add-ons) and smooth low-poly 3D models (Blockbench .bbmodel, OBJ). \
-Workflow: 1) call get_guide once (topic minecraft for Minecraft models), 2) plan the silhouette, palette and parts, 3) build_model with a full spec, \
-4) look at the preview and refine with edit_model, 5) check other views and animations with render_preview, \
-6) save_model / export_model. Units are 1/16 block, y is up, models face -Z and stand on y = 0.";
+body templates with vanilla proportions, animation presets, Java resource packs, Bedrock add-ons, GeckoLib) and smooth low-poly 3D models \
+(Blockbench .bbmodel, glTF, OBJ). Workflow: 1) call get_guide once (topic minecraft for Minecraft models), 2) start from a template \
+(quadruped, biped, bird, fish, insect, slime, item, block) when one fits, 3) build_model with a full spec, 4) fix what the review in the \
+result reports and refine with edit_model, 5) check other views and animations with render_preview, 6) save_model / export_model \
+(make_variants for colour variants, tool sets and block states). Units are 1/16 block, y is up, models face -Z and stand on y = 0.";
 
 const MINECRAFT_PROMPT: &str = "Create a beautiful Minecraft-style model with Blockrust: {subject}.\n\n\
 1. Call get_guide with topic minecraft and follow its art direction; look at the closest mc_ example.\n\
-2. Pick the kind (item, block or entity) and plan vanilla-like proportions, a 5-8 colour palette, materials and pixel-art faces.\n\
-3. Call build_model with the complete spec (style minecraft). Entities get idle and walk animations (presets) and more if they fit.\n\
-4. Critique the preview (whole pixels, readable face/sprite, outlines, contrast) and refine with edit_model.\n\
+2. Start from a template when one fits (quadruped, biped, bird, fish, insect, slime, item, block) and customise palette, face, material, markings and parts; if I shared a picture, use palette_from_image.\n\
+3. Call build_model with the complete spec. Entities get idle and walk animations (presets) and more if they fit.\n\
+4. Fix everything the review in the result reports (aim for 90+), then critique the preview yourself (readable face/sprite, contrast) and refine with edit_model.\n\
 5. Check other views, display slots for items/blocks, and every animation as a contact sheet.\n\
-6. Save it with save_model and export a java_resource_pack (items/blocks) or bedrock_addon (entities); tell me where the files are and how to use them in game.";
+6. Save it with save_model and export: java_resource_pack (items/blocks), bedrock_addon (mobs; items become animated attachables) or geckolib (animated mobs/items for Java mods); tell me where the files are and how to use them in game.";
 
 const PROMPT_TEXT: &str = "Create a beautiful low-poly 3D model with Blockrust: {subject}.\n\n\
 1. Call get_guide and follow its art direction.\n\

@@ -8,50 +8,105 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 ![Blockrust com a interface do Blockbench: modo Editar com um modelo low-poly](docs/screenshot.png)
 
 > **Status: fases 0 a 4 do plano completas**, mais um **servidor MCP e uma Skill** para criar
-> modelos low-poly animados com o Claude e o ChatGPT. Modelagem com cubos e malhas, editor de
-> UV, pintura com camadas, animação com editor de curvas, IK, controladores e efeitos, e
-> import/export Java Block, Bedrock e OBJ. Faltam glTF/FBX e plugins. Veja o [roadmap](#roadmap).
+> modelos no estilo Minecraft e low-poly animados com o Claude e o ChatGPT, e um **assistente
+> IA** dentro do editor. Modelagem com cubos e malhas, editor de UV, pintura com camadas,
+> animação com editor de curvas, IK, controladores e efeitos, plugins Rhai, e import/export
+> Java Block, Bedrock, glTF/GLB e OBJ. Falta FBX. Veja o [roadmap](#roadmap).
 
 ## Modelos no estilo Minecraft com IA
 
-![Modelos gerados pelo MCP no estilo Minecraft: espada de rubi, martelo, minério de ametista, capivara, golem de musgo e mariposa](docs/minecraft-examples.png)
+![Esqueletos-base do MCP: porco, vaca, lobo, gato, urso, galinha, papagaio, slime, humano, aldeão, chibi, golem, abelha, aranha, peixes, ferramentas e blocos](docs/minecraft-templates.png)
 
-Com `"style": "minecraft"` (ou só `"kind"`), o servidor MCP cria modelos que seguem as regras do
-Minecraft de verdade:
+O servidor MCP cria modelos que seguem as regras do Minecraft de verdade, com texturas pixel a
+pixel (16 texels por bloco), e a IA confere o resultado antes de entregar.
 
-- **1 texel por unidade** (16 por bloco), com texturas pixel a pixel.
-- **28 materiais procedurais** com sombras matizadas, no tom do jogo: `stone`, `cobblestone`,
-  `planks`, `log`, `bricks`, `ore`, `leaves`, `grass_side`, `wool`, `metal`, `gem`, `fur`,
-  `scales`, `glass`, `obsidian`, `slime` e outros.
-- **Pixel art** desenhada como texto (`"art"`), com bordas e cores com variação de sombra
-  (`cor+1`, `cor-1`).
-- **Três tipos de modelo:**
-  - `kind: "item"`: espadas e ferramentas feitas a partir de um sprite de 16×16. Cada fileira de
-    pixels vira um cubo, como o `item/generated` do jogo, então o item tem espessura de verdade.
-  - `kind: "block"`: blocos de 16×16×16 que respeitam as regras do Java (um eixo de rotação,
-    só ±22,5°/±45°, limites de -16 a 32).
-  - `kind: "entity"`: mobs com **box UV** igual ao vanilla. As cópias espelhadas (pernas,
-    braços) dividem a mesma área da textura, e o atlas é empacotado em potência de 2.
-- **Animações prontas** (`walk`, `run`, `idle`, `fly`, `attack`, `look`, `spin`, `bob`,
-  `swing`, `hop`, `death`, `showcase`). O servidor descobre qual perna é esquerda ou direita, e
-  quadrúpedes andam em pares diagonais.
-- **Exportação pronta para o jogo:**
-  - `java_resource_pack`: modelo, textura, `items/<id>.json`, blockstate e `pack.mcmeta`, mais
-    um `.zip`.
-  - `bedrock_addon`: resource pack e behavior pack com entidade, IA de andar e ovo, mais um
-    `.mcaddon`.
-  - `java_model`: só o JSON e o PNG do modelo.
-- **Prévia na posição de uso**: na mão, na GUI, no chão (`display`).
+**Esqueletos-base (`template`).** 30 corpos e peças prontos, com as proporções do jogo, rosto,
+iluminação pintada e animações. A IA personaliza em vez de começar do zero:
 
-No Java, itens e blocos não têm animação. Para mobs animados, use `edition: "bedrock"` ou salve
-como `.bbmodel`. Os exemplos ficam em
-[`skills/blockrust-lowpoly/assets/minecraft`](skills/blockrust-lowpoly/assets/minecraft) e o guia
-completo em [`references/minecraft.md`](skills/blockrust-lowpoly/references/minecraft.md).
+| template | variações |
+| --- | --- |
+| `quadruped` | `pig`, `cow`, `wolf`, `cat`, `bear` |
+| `biped` | `humanoid`, `villager`, `chibi`, `golem` |
+| `bird` · `fish` · `insect` · `slime` | `chicken`, `parrot` · `cod`, `tropical` · `bee`, `spider` · `slime` |
+| `item` | `sword`, `pickaxe`, `axe`, `shovel`, `hoe`, `gem` |
+| `block` | `crate`, `machine`, `pillar`, `chest`, `plant`, `slab`, `stairs`, `ore` |
+
+Cores por papel (`main`, `dark`, `belly`, `accent`, `eye`...), rostos (`normal`, `cute`, `angry`,
+`sleepy`, `glow`, `beady`), material da pelagem e marcas. Partes extras ou trocadas entram por nome.
+
+![Exemplos feitos a partir dos esqueletos: vaca-cogumelo, raposa, cavaleiro, espada de gelo, capivara e golem](docs/minecraft-examples.png)
+
+**Texturas de mob.**
+- 32 materiais procedurais com sombras matizadas, entre eles `hide`, `fur`, `feathers`,
+  `scales`, `chitin`, `cloth` e `skin` para mobs, além de `stone`, `planks`, `ore`, `metal`,
+  `gem` e outros.
+- Iluminação pintada como nas texturas vanilla.
+- Barriga mais clara e marcas: manchas, listras, faixa nas costas, meias, cabelo.
+- Pixel art escrita como texto (`"art"`).
+
+**Revisão automática (`review_model`).** Dá uma nota de 0 a 100 com correções concretas e vai
+junto em todo build. Ela aponta:
+- textura chapada ou "suja";
+- pouco contraste;
+- mob sem rosto;
+- pivô fora da articulação;
+- faces piscando no mesmo plano;
+- cubos soltos;
+- mob afundando no chão;
+- membros que nunca se mexem.
+
+**Animações com vida.** Os presets `walk`, `run`, `idle`, `attack`, `fly`, `look`, `graze`,
+`wag`, `swim`, `sit`, `hop`, `swing`, `spin` e `death` já trazem:
+- orelhas que balançam atrasadas;
+- quadril que gira nos bípedes;
+- respiração;
+- ataque com antecipação e overshoot;
+- rabo com atraso.
+
+**Referência e variantes.**
+- `palette_from_image` tira a paleta de um desenho ou foto.
+- `make_variants` gera de uma vez variantes de cor e raridades, um set de ferramentas inteiro
+  de um material, ou estados de bloco (aberto/fechado, idades de planta) num só blockstate.
+
+**Exportação pronta para o jogo:**
+- `java_resource_pack`: modelo, textura, `items/<id>.json`, blockstate e `pack.mcmeta`, mais o
+  `.zip`. Com `texture_animation` (`glow`, `shimmer`, `pulse`, `hue`, `flicker`), a textura vira
+  um flipbook `.mcmeta`: itens e blocos do Java ganham movimento.
+- `bedrock_addon` (`.mcaddon`): mobs com entidade, IA de andar e ovo. **Itens viram
+  attachables**: o modelo 3D aparece na mão e pode ser animado.
+- `geckolib`: assets e classes Java (Model, Renderer, Entity/Item) para mods Fabric, Forge e
+  NeoForge. É assim que **mobs e itens animados chegam ao Java**.
+- `gltf` / `glb` para Blender, Unity, Godot e web, com ossos e animações. Também `java_model`,
+  OBJ e `.bbmodel`.
+
+Os exemplos ficam em [`skills/blockrust-lowpoly/assets/minecraft`](skills/blockrust-lowpoly/assets/minecraft)
+e o guia completo em [`references/minecraft.md`](skills/blockrust-lowpoly/references/minecraft.md).
 
 ```sh
-blockrust-mcp example mc_ruby_sword > espada.json
-blockrust-mcp build espada.json espada.bbmodel --png espada.png
+echo '{"name": "Porco Pirata", "template": "quadruped", "build": "pig", "face": "angry"}' > porco.json
+blockrust-mcp build porco.json porco.bbmodel --png porco.png
+blockrust-mcp review porco.bbmodel
+blockrust-mcp export porco.bbmodel geckolib porco_mod --namespace meumod
 ```
+
+## No editor: assistente IA, plugins e glTF
+
+- **Assistente IA** (Ferramentas → Assistente IA, `Ctrl+J`): você escreve "deixa o rabo maior"
+  ou "faz uma vaca de cogumelo andando" e o Claude muda o modelo aberto. Ele usa as mesmas
+  ferramentas do MCP, confere com renders e a revisão, e cada resposta vira um passo de
+  desfazer. Precisa de uma chave da API da Anthropic, digitada no painel (fica só na memória)
+  ou na variável `ANTHROPIC_API_KEY`.
+- **Plugins** (Arquivo → Extensões...): scripts [Rhai](https://rhai.rs) (`.rhai`) que mudam o
+  modelo, cada ação com seu passo de desfazer.
+  - Já vêm quatro: arredondar para pixels, pôr no chão e centralizar, redimensionar e renomear
+    em sequência.
+  - Para instalar outros, coloque os arquivos na pasta `plugins` ao lado do programa ou em
+    `~/.config/blockrust/plugins` (Windows: `%APPDATA%\Blockrust\plugins`).
+  - Um plugin é um cabeçalho (`// name:`, `// action: id | Nome`) e uma função
+    `fn id(project, selected)` que recebe e devolve o `.bbmodel` como mapa.
+- **Exportar glTF/GLB** (Arquivo → Exportar → glTF).
+- **Aviso de nova versão**: o app consulta a última release no GitHub ao abrir e mostra um link
+  na barra de status. Defina `BLOCKRUST_NO_UPDATE_CHECK=1` para desligar.
 
 ## Modelos low-poly com IA (MCP + Skill)
 
@@ -65,8 +120,9 @@ corrigir o que vê. A Skill `blockrust-lowpoly` ensina a direção de arte (silh
 paleta, pivôs, animação com peso) e o fluxo de trabalho.
 
 **Ferramentas:** `get_guide`, `list_examples`, `get_example`, `build_model`, `edit_model`,
-`get_model`, `render_preview` (vistas e quadros de animação), `save_model`, `open_model`,
-`export_model` (bbmodel, OBJ+MTL+PNG, Bedrock geometry/animation, PNG) e `open_in_app` (abre no
+`get_model`, `render_preview` (vistas e quadros de animação), `review_model`, `make_variants`,
+`palette_from_image`, `save_model`, `open_model`, `export_model` (packs Java/Bedrock, GeckoLib,
+glTF/GLB, OBJ+MTL+PNG, Bedrock geometry/animation, PNG, bbmodel) e `open_in_app` (abre no
 Blockrust, que recarrega o arquivo ao vivo a cada edição). Também há um prompt `lowpoly_model`
 e recursos com o guia e os exemplos.
 
@@ -307,10 +363,14 @@ O plano completo está em
   suave, editor de curvas, IK, controladores de animação, efeitos e import de `.animation.json`
 - [x] **Extra · IA:** servidor MCP e Skill para modelos low-poly animados (Claude e ChatGPT)
 - [x] **Interface do Blockbench:** tema, tela inicial, abas, menus, barras e painéis iguais
+- [x] **Minecraft com IA:** esqueletos-base, texturas de mob, revisão automática, variantes,
+  GeckoLib, attachables, texturas animadas, paleta de referência
+- [x] **Editor:** assistente IA, plugins Rhai, exportar glTF/GLB, aviso de atualização,
+  release para Windows, Linux e macOS (Intel e Apple Silicon)
 - [ ] Ações que ainda aparecem desativadas nos menus (cenas de pré-visualização, imagens de
-  referência, configurações, temas claro/contraste, plugins, ...)
-- [ ] **Fase 5 · Formatos:** glTF, FBX, Collada, STL, OptiFine, skins (OBJ já exporta)
-- [ ] **Fase 6 · Plugins (WASM), versão web e beta**
+  referência, configurações, temas claro/contraste, ...)
+- [ ] **Fase 5 · Formatos:** FBX, Collada, STL, OptiFine, skins, modelos de armadura
+- [ ] **Fase 6 · Plugins WASM e compatibilidade com plugins do Blockbench, versão web e beta**
 
 ## Licença
 

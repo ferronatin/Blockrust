@@ -1,0 +1,22 @@
+{
+  "name": "Mushroom Cow",
+  "description": "Template quadruped/cow customised: red hide with white spots, cute face, mushrooms growing on its back and head, a wag animation added to the template's walk, idle, graze and look.",
+  "template": "quadruped",
+  "build": "cow",
+  "palette": {"main": "#b8312f", "belly": "#efe0cc", "white": "#f4efe6", "nose": "#d9a28f", "cap": "#d63a33", "stem": "#e9dcc7"},
+  "face": "cute",
+  "markings": {"type": "spots", "color": "white", "amount": 0.9},
+  "parts": [
+    {"name": "mushroom_back", "parent": "body", "pivot": [2, 20, 3], "shapes": [
+      {"name": "stem", "type": "box", "from": [1, 20, 2], "to": [3, 22, 4], "color": "stem", "material": "skin"},
+      {"name": "cap", "type": "box", "from": [-1, 22, 0], "to": [5, 24, 6], "color": "cap", "material": "hide", "border": "dark",
+        "faces": {"up": {"art": [".w....", "...w..", "w....w", "..w...", ".....w", ".w.w.."], "colors": {"w": "white"}, "at": [0, 0]}}}
+    ]},
+    {"name": "mushroom_head", "parent": "head", "pivot": [0, 23, -12], "shapes": [
+      {"name": "stem", "type": "box", "from": [-0.5, 23, -12.5], "to": [0.5, 24, -11.5], "color": "stem", "material": "skin"},
+      {"name": "cap", "type": "box", "from": [-2, 24, -14], "to": [2, 25, -10], "color": "cap", "material": "hide", "border": "dark",
+        "faces": {"up": {"art": ["w...", "..w.", ".w..", "...w"], "colors": {"w": "white"}, "at": [0, 0]}}}
+    ]}
+  ],
+  "extra_animations": [{"name": "wag", "preset": "wag", "tail": ["tail"]}]
+}

@@ -1,0 +1,40 @@
+{
+  "name": "Knight",
+  "description": "Template biped/humanoid in armour: an iron helmet with a visor and a red plume (inflated boxes over the head), a metal chestplate, a red cape, armoured boots; walk, idle and attack from the template.",
+  "template": "biped",
+  "build": "humanoid",
+  "palette": {"main": "#c99b76", "accent": "#aab1bb", "dark": "#5d636e", "steel": "#c3c9d2", "plume": "#c8323a", "cape": "#a32631", "hair": "#3b2a1e"},
+  "face": "angry",
+  "parts": [
+    {"name": "body", "shapes": [
+      {"name": "chest", "type": "box", "from": [-4, 12, -2], "to": [4, 24, 2], "color": "steel", "material": "metal", "border": "bevel"},
+      {"name": "belt", "type": "box", "from": [-4, 12, -2], "to": [4, 13, 2], "color": "dark", "material": "solid", "inflate": 0.05}
+    ]},
+    {"name": "head", "add_shapes": [
+      {"name": "helmet", "type": "box", "from": [-4, 24, -4], "to": [4, 32, 4], "color": "steel", "material": "metal", "inflate": 0.5, "shading": 0.6,
+        "faces": {"north": {"art": [
+          "........",
+          "........",
+          "........",
+          "########",
+          "##.##.##",
+          "........",
+          "..#..#..",
+          "........"
+        ], "colors": {"#": "transparent", ".": "steel"}, "at": [0, 0]}, "down": null}},
+      {"name": "plume", "type": "box", "from": [-1, 32, -3], "to": [1, 36, 3], "color": "plume", "material": "fur", "inflate": 0.5}
+    ]},
+    {"name": "arm_right", "shapes": [
+      {"name": "arm", "type": "box", "from": [4, 12, -2], "to": [8, 20, 2], "color": "main", "material": "skin"},
+      {"name": "pauldron", "type": "box", "from": [4, 20, -2], "to": [8, 24, 2], "color": "steel", "material": "metal", "border": "bevel", "inflate": 0.3}
+    ]},
+    {"name": "leg_right", "shapes": [
+      {"name": "leg", "type": "box", "from": [0, 4, -2], "to": [4, 12, 2], "color": "dark", "material": "cloth"},
+      {"name": "boot", "type": "box", "from": [0, 0, -3], "to": [4, 4, 2], "color": "steel", "material": "metal", "border": "bevel"}
+    ]},
+    {"name": "cape", "parent": "body", "pivot": [0, 24, 2], "shapes": [
+      {"name": "cape", "type": "box", "from": [-4, 6, 2.5], "to": [4, 24, 3.5], "color": "cape", "material": "cloth", "rotation": [8, 0, 0], "origin": [0, 24, 3]}
+    ]}
+  ],
+  "extra_animations": [{"name": "cape_flutter", "bones": {"cape": {"rotation": {"0": [4, 0, 0], "1": [12, 0, 0], "2": [4, 0, 0]}}}, "length": 2, "loop": true}]
+}
