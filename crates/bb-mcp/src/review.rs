@@ -110,19 +110,17 @@ fn group_of(project: &Project, uuid: bb_core::Uuid) -> Option<&bb_core::Group> {
 pub fn review(project: &Project) -> Review {
     let mut f: Vec<Finding> = Vec::new();
     let mut push = |level: &'static str, message: String| f.push(Finding { level, message });
-    let entity = !matches!(
-        project.meta.model_format.as_str(),
-        "java_block" | "bedrock_block"
-    );
+    let entity = crate::mcextra::kind_of(project) == "entity"
+        && !matches!(
+            project.meta.model_format.as_str(),
+            "java_block" | "bedrock_block"
+        );
     let texture = project
         .textures
         .first()
         .and_then(|t| t.source.as_deref())
         .and_then(bb_texture::decode_data_url);
-    let (res_w, res_h) = (
-        project.resolution.width,
-        project.resolution.height,
-    );
+    let (res_w, res_h) = (project.resolution.width, project.resolution.height);
 
     let cubes: Vec<&bb_core::Cube> = project
         .elements

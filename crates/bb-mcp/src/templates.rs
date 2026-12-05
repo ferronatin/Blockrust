@@ -18,6 +18,7 @@ pub const TEMPLATES: &[(&str, &[&str])] = &[
     ("fish", &["cod", "tropical"]),
     ("insect", &["bee", "spider"]),
     ("slime", &["slime"]),
+    ("item", &["sword", "pickaxe", "axe", "shovel", "hoe", "gem"]),
     (
         "block",
         &[
@@ -57,6 +58,8 @@ fn fill_palette(root: &mut Map<String, Value>, template: &str, build: &str) -> R
         ("slime", _) => "#6cc24a",
         ("block", "crate") | ("block", "chest") => "#a87a46",
         ("block", "plant") => "#4f9a3a",
+        ("item", "gem") => "#3ee0c4",
+        ("item", _) => "#d8dde3",
         ("block", _) => "#8f9198",
         _ => "#c48a5a",
     };
@@ -66,7 +69,7 @@ fn fill_palette(root: &mut Map<String, Value>, template: &str, build: &str) -> R
         .and_then(parse_color)
         .unwrap_or_else(|| parse_color(default_main).unwrap_or([200, 140, 90]));
     pal.entry("main").or_insert_with(|| json!(default_main));
-    let defaults: [(&str, String); 10] = [
+    let defaults: [(&str, String); 12] = [
         ("hair", "#4a3020".into()),
         (
             "dark",
@@ -88,6 +91,7 @@ fn fill_palette(root: &mut Map<String, Value>, template: &str, build: &str) -> R
                 "plant" => "#ff5d8f".into(),
                 "chest" => "#d9b14a".into(),
                 "golem" => "#5f9c3e".into(),
+                "sword" => "#f2c14e".into(),
                 _ => hex(shade(main, -1.0)),
             },
         ),
@@ -111,6 +115,8 @@ fn fill_palette(root: &mut Map<String, Value>, template: &str, build: &str) -> R
             },
         ),
         ("horn", "#e8dcc0".into()),
+        ("wood", "#8a5a33".into()),
+        ("wood_dark", "#5a3a22".into()),
         ("trim", hex(shade(main, -3.5))),
     ];
     for (k, v) in defaults {
@@ -1506,6 +1512,176 @@ fn block(c: &Ctx, build: &str) -> Res<Built> {
     ))
 }
 
+/// Original 16×16 tool sprites (fill only: the outline is added
+/// automatically). `l` light, `m` main, `d` dark, `g` accent (guard,
+/// pommel), `h`/`H` handle.
+fn item_art(build: &str) -> Option<&'static [&'static str]> {
+    Some(match build {
+        "sword" => &[
+            "................",
+            "..............l.",
+            ".............lm.",
+            "............lmd.",
+            "...........lmd..",
+            "..........lmd...",
+            ".........lmd....",
+            "........lmd.....",
+            "...g...lmd......",
+            "....g.lmd.......",
+            ".....gmd........",
+            "....hHg.........",
+            "...hH..g........",
+            "..gh............",
+            ".gg.............",
+            "................",
+        ],
+        "pickaxe" => &[
+            "................",
+            "................",
+            "................",
+            ".....mmmmm......",
+            "....mllllmmd....",
+            "...md....hmmd...",
+            "..md....h..mmd..",
+            "..d....h....md..",
+            "......h.....md..",
+            ".....H.......d..",
+            "....h...........",
+            "...H............",
+            "..h.............",
+            ".H..............",
+            "................",
+            "................",
+        ],
+        "axe" => &[
+            "................",
+            ".........mm.....",
+            "........mllm....",
+            ".......mllmmh...",
+            "......mllmmh....",
+            "......mlmmh.....",
+            ".......dmh......",
+            "........H.......",
+            ".......h........",
+            "......H.........",
+            ".....h..........",
+            "....H...........",
+            "...h............",
+            "..H.............",
+            "................",
+            "................",
+        ],
+        "shovel" => &[
+            "................",
+            "...........mm...",
+            "..........mllm..",
+            ".........mllmm..",
+            ".........dlmmd..",
+            "..........hdd...",
+            ".........h......",
+            "........H.......",
+            ".......h........",
+            "......H.........",
+            ".....h..........",
+            "....H...........",
+            "...h............",
+            "..H.............",
+            "................",
+            "................",
+        ],
+        "hoe" => &[
+            "................",
+            ".....mmmmmmm....",
+            ".....mlllllmm...",
+            ".....md....hm...",
+            ".....d....h.....",
+            ".........H......",
+            "........h.......",
+            ".......H........",
+            "......h.........",
+            ".....H..........",
+            "....h...........",
+            "...H............",
+            "..h.............",
+            ".H..............",
+            "................",
+            "................",
+        ],
+        "gem" => &[
+            "................",
+            "................",
+            "................",
+            "................",
+            "......mmmm......",
+            ".....mllllm.....",
+            "....mlllmmmd....",
+            "....dmlmmmdd....",
+            ".....dmmmdd.....",
+            "......dmdd......",
+            ".......dd.......",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+        ],
+        _ => return None,
+    })
+}
+
+/// Adds a 1-pixel outline around the filled pixels: `o` next to the head,
+/// `O` next to the handle.
+fn outlined(rows: &[&str]) -> Vec<String> {
+    let g: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
+    let (h, w) = (g.len(), g.first().map_or(0, Vec::len));
+    let at = |x: i64, y: i64| {
+        if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 {
+            '.'
+        } else {
+            g[y as usize][x as usize]
+        }
+    };
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| {
+                    let c = g[y][x];
+                    if c != '.' {
+                        return c;
+                    }
+                    let n = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .map(|(dx, dy)| at(x as i64 + dx, y as i64 + dy));
+                    if n.iter().any(|c| *c == 'h' || *c == 'H')
+                        && !n.iter().any(|c| matches!(c, 'l' | 'm' | 'd' | 'g'))
+                    {
+                        'O'
+                    } else if n.iter().any(|c| *c != '.') {
+                        'o'
+                    } else {
+                        '.'
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn item(build: &str) -> Res<Built> {
+    let art = item_art(build).ok_or_else(|| unknown_build("item", build))?;
+    let parts = vec![part(
+        build,
+        None,
+        [8.0, 8.0, 8.0],
+        vec![json!({
+            "name": build,
+            "type": "sprite",
+            "art": outlined(art),
+            "colors": {"o": "trim", "O": "wood_dark-2", "l": "belly", "m": "main", "d": "dark", "g": "accent", "h": "wood", "H": "wood_dark"}
+        })],
+    )];
+    Ok((parts, Vec::new()))
+}
+
 fn unknown_build(t: &str, b: &str) -> String {
     let builds = TEMPLATES
         .iter()
@@ -1630,6 +1806,7 @@ pub fn expand(spec: &Value) -> Res<Value> {
         "insect" => insect(&ctx, &build)?,
         "slime" => slime(&ctx)?,
         "block" => block(&ctx, &build)?,
+        "item" => item(&build)?,
         _ => unreachable!(),
     };
     let user_parts = root
@@ -1678,10 +1855,20 @@ pub fn expand(spec: &Value) -> Res<Value> {
     if !out.contains_key("kind") {
         out.insert(
             "kind".into(),
-            json!(if template == "block" {
-                "block"
+            json!(match template {
+                "block" => "block",
+                "item" => "item",
+                _ => "entity",
+            }),
+        );
+    }
+    if template == "item" && !out.contains_key("display") {
+        out.insert(
+            "display".into(),
+            json!(if build == "gem" {
+                "generated"
             } else {
-                "entity"
+                "handheld"
             }),
         );
     }

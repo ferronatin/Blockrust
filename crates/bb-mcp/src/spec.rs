@@ -1026,6 +1026,7 @@ pub fn edit(spec: &mut Value, edit: &Map<String, Value>) -> Res<Vec<String>> {
         "remove",
         "extra_animations",
         "colors",
+        "texture_animation",
     ] {
         if let Some(v) = edit.get(key) {
             root.insert(key.into(), v.clone());
