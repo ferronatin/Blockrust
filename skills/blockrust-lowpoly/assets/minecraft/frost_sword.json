@@ -1,0 +1,8 @@
+{
+  "name": "Frost Sword",
+  "description": "Template item/sword in ice colours with an animated shimmer (a glint sweeps across the blade: a .mcmeta flipbook in Java packs and GeckoLib).",
+  "template": "item",
+  "build": "sword",
+  "palette": {"main": "#7fd6ff", "belly": "#e6f8ff", "dark": "#3a8fd1", "trim": "#173a66", "accent": "#d8e6f2", "wood": "#5c6f8a", "wood_dark": "#3b4a60"},
+  "texture_animation": {"effect": "shimmer", "frames": 12, "frametime": 2}
+}

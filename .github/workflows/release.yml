@@ -25,6 +25,7 @@ jobs:
           - { name: windows-x64, os: windows-latest, ext: ".exe" }
           - { name: linux-x64, os: ubuntu-latest, ext: "" }
           - { name: macos-arm64, os: macos-latest, ext: "" }
+          - { name: macos-x64, os: macos-13, ext: "" }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -40,7 +41,55 @@ jobs:
           mkdir -p "$dir"
           cp "target/release/blockrust${{ matrix.ext }}" "target/release/blockrust-mcp${{ matrix.ext }}" "$dir/"
           cp -r skills "$dir/"
+          mkdir -p "$dir/plugins"
+          cp crates/bb-app/assets/plugins/*.rhai "$dir/plugins/"
           cp README.md LICENSE* "$dir/" 2>/dev/null || true
+          version="${GITHUB_REF_NAME#v}"
+          case "$version" in [0-9]*) ;; *) version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)";; esac
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            # A real app bundle: double-click Blockrust.app (the MCP server stays a CLI next to it).
+            app="$dir/Blockrust.app/Contents"
+            mkdir -p "$app/MacOS" "$app/Resources"
+            mv "$dir/blockrust" "$app/MacOS/blockrust"
+            cp -r "$dir/plugins" "$app/MacOS/plugins"
+            cat > "$app/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Blockrust</string>
+            <key>CFBundleDisplayName</key><string>Blockrust</string>
+            <key>CFBundleIdentifier</key><string>io.github.ferronatin.blockrust</string>
+            <key>CFBundleExecutable</key><string>blockrust</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$version</string>
+            <key>CFBundleVersion</key><string>$version</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>CFBundleDocumentTypes</key><array><dict>
+              <key>CFBundleTypeExtensions</key><array><string>bbmodel</string></array>
+              <key>CFBundleTypeName</key><string>Blockbench model</string>
+              <key>CFBundleTypeRole</key><string>Editor</string>
+            </dict></array>
+          </dict></plist>
+          PLIST
+            sed -i '' 's/^          //' "$app/Info.plist"
+            # Ad-hoc signature so Gatekeeper lets it run after "Open" in the context menu.
+            codesign --force --deep --sign - "$dir/Blockrust.app" || true
+          fi
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            cat > "$dir/blockrust.desktop" <<DESKTOP
+          [Desktop Entry]
+          Type=Application
+          Name=Blockrust
+          Comment=Editor de modelos 3D em blocos
+          Exec=blockrust %f
+          Terminal=false
+          Categories=Graphics;3DGraphics;
+          MimeType=application/x-blockbench-model;
+          DESKTOP
+            sed -i 's/^          //' "$dir/blockrust.desktop"
+            tar -czf "$dir.tar.gz" "$dir"
+          fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "$dir.zip" "$dir" > /dev/null
           else
@@ -49,10 +98,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Blockrust-${{ matrix.name }}
-          path: Blockrust-${{ matrix.name }}.zip
+          path: |
+            Blockrust-${{ matrix.name }}.zip
+            Blockrust-${{ matrix.name }}.tar.gz
+          if-no-files-found: ignore
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: Blockrust-${{ matrix.name }}.zip
+          files: |
+            Blockrust-${{ matrix.name }}.zip
+            Blockrust-${{ matrix.name }}.tar.gz
+          fail_on_unmatched_files: false
           generate_release_notes: true

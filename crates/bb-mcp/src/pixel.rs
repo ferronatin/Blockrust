@@ -219,6 +219,10 @@ pub const PATTERNS: &[&str] = &[
     "obsidian",
     "netherrack",
     "slime",
+    "hide",
+    "feathers",
+    "chitin",
+    "cloth",
 ];
 
 fn default_accent(pattern: &str, color: [u8; 3]) -> [u8; 3] {
@@ -296,7 +300,12 @@ impl Material {
                             } else {
                                 0.0
                             } * amount;
-                        put(&mut img, x, y, base, k.round().clamp(-2.0, 2.0));
+                        let k = if self.pattern == "skin" {
+                            (k * 0.3).clamp(-0.35, 0.35)
+                        } else {
+                            k.round().clamp(-2.0, 2.0)
+                        };
+                        put(&mut img, x, y, base, k);
                     }
                 }
             }
@@ -598,22 +607,91 @@ impl Material {
                 }
             }
             "fur" => {
-                for x in 0..w {
-                    let mut y = 0;
-                    while y < h {
-                        let len = 2 + rng.range(3);
-                        let k = [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0][rng.range(6)] * n.min(1.5);
-                        for i in 0..len {
-                            if y + i < h {
-                                let kk: f32 = if i == len - 1 && rng.f() < 0.5 {
-                                    k - 1.0
-                                } else {
-                                    k
-                                };
-                                put(&mut img, x, y + i, base, kk.max(-2.0));
-                            }
+                // Soft vertical clumps of strands (noise stretched along y), with a
+                // few darker strand tips: reads as fur, not as dirt.
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = value_noise(seed, x as f32 * 1.0, y as f32 * 0.35, 2.0);
+                        let mut k: f32 = if v > 0.7 {
+                            0.8
+                        } else if v < 0.3 {
+                            -0.8
+                        } else {
+                            0.0
+                        };
+                        if rng.f() < 0.07 * n {
+                            k -= 0.8;
                         }
-                        y += len;
+                        put(&mut img, x, y, base, k * n.min(1.5));
+                    }
+                }
+            }
+            "hide" => {
+                // Smooth mob skin: big soft patches of ±1 shade, rare flecks.
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = value_noise(seed, x as f32, y as f32, 4.0);
+                        let mut k: f32 = if v > 0.74 {
+                            0.6
+                        } else if v < 0.26 {
+                            -0.6
+                        } else {
+                            0.0
+                        };
+                        if rng.f() < 0.04 * n {
+                            k += if rng.f() < 0.5 { 0.7 } else { -0.7 };
+                        }
+                        put(&mut img, x, y, base, k * n.min(1.5));
+                    }
+                }
+            }
+            "feathers" => {
+                // Overlapping rows of feather tips, each with a shadowed lower edge.
+                for y in 0..h {
+                    for x in 0..w {
+                        let row = y / 3;
+                        let xx = (x + if row % 2 == 1 { 2 } else { 0 }) % 4;
+                        let yy = y % 3;
+                        let k = match (xx, yy) {
+                            (_, 2) if xx != 3 => -1.0,
+                            (3, _) => -0.5,
+                            (1, 0) => 0.8,
+                            _ => 0.0,
+                        };
+                        put(&mut img, x, y, base, k + speckle(rng.f(), 0.2 * n));
+                    }
+                }
+            }
+            "chitin" => {
+                // Glossy plates: a highlight streak near the top and segment seams.
+                for y in 0..h {
+                    for x in 0..w {
+                        let seam = h >= 6 && y % 4 == 3;
+                        let k = if seam {
+                            -1.2
+                        } else if y % 4 == 0 && (x + y / 4) % 5 < 2 {
+                            1.4
+                        } else if y % 4 == 0 {
+                            0.6
+                        } else {
+                            0.0
+                        };
+                        put(&mut img, x, y, base, k);
+                    }
+                }
+            }
+            "cloth" => {
+                // Fine weave with a seam every few rows (robes, capes, banners).
+                for y in 0..h {
+                    for x in 0..w {
+                        let k = if h >= 8 && y % 6 == 5 {
+                            -1.0
+                        } else if (x + y) % 2 == 0 && (x / 2 + y) % 3 == 0 {
+                            0.35
+                        } else {
+                            0.0
+                        };
+                        put(&mut img, x, y, base, k + speckle(rng.f(), 0.25 * n));
                     }
                 }
             }
@@ -725,6 +803,161 @@ impl Material {
         }
         img
     }
+}
+
+/// A shade step applied to a pixel, keeping its alpha.
+pub fn shift(c: Rgba, k: f32) -> Rgba {
+    if c[3] == 0 || k == 0.0 {
+        return c;
+    }
+    let s = shade([c[0], c[1], c[2]], k);
+    [s[0], s[1], s[2], c[3]]
+}
+
+/// Which way a face points, for painted lighting.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Facing {
+    Top,
+    Bottom,
+    /// A side face; `long` faces run along the creature's length (east/west).
+    Side {
+        long: bool,
+        back: bool,
+    },
+}
+
+/// Painted mob lighting like vanilla textures: lighter tops, a bright rim on
+/// the top row of side faces, darker lower rows (ambient occlusion) and a
+/// darker underside. `strength` 1 = default.
+pub fn mob_shading(img: &mut Img, facing: Facing, strength: f32) {
+    let (w, h) = (img.w, img.h);
+    for y in 0..h {
+        for x in 0..w {
+            let k = match facing {
+                Facing::Top => 0.45,
+                Facing::Bottom => -1.1,
+                Facing::Side { .. } if h >= 3 => {
+                    if y == 0 {
+                        0.55
+                    } else if y == h - 1 {
+                        -0.9
+                    } else if (y as f32) >= h as f32 * 0.7 {
+                        -0.45
+                    } else {
+                        0.0
+                    }
+                }
+                Facing::Side { .. } => 0.0,
+            };
+            let c = img.get(x, y);
+            img.set(x, y, shift(c, k * strength));
+        }
+    }
+}
+
+/// A lighter (or other colour) underside: the whole bottom face plus the lower
+/// `frac` of the side faces, with a dithered edge.
+pub fn paint_belly(img: &mut Img, facing: Facing, color: [u8; 3], frac: f32, seed: u64) {
+    let (w, h) = (img.w, img.h);
+    let mut rng = Rng::new(seed ^ 0xbe11);
+    match facing {
+        Facing::Bottom => {
+            for y in 0..h {
+                for x in 0..w {
+                    img.set(x, y, shade(color, speckle(rng.f(), 0.3)));
+                }
+            }
+        }
+        Facing::Side { .. } => {
+            let rows = ((h as f32 * frac).round() as usize).min(h);
+            if rows == 0 {
+                return;
+            }
+            let start = h - rows;
+            for y in start..h {
+                for x in 0..w {
+                    // Dither the top row of the belly into the coat.
+                    if y == start && rows >= 2 && (x + y) % 2 == 0 {
+                        continue;
+                    }
+                    img.set(x, y, shade(color, speckle(rng.f(), 0.3)));
+                }
+            }
+        }
+        Facing::Top => {}
+    }
+}
+
+/// Coat markings: `spots` (cow patches), `bands` (bee/tiger stripes across the
+/// length), `back` (a darker dorsal stripe), `speckles` (sparse dots), `socks`
+/// (darker lower part, for legs).
+pub fn paint_markings(
+    img: &mut Img,
+    facing: Facing,
+    kind: &str,
+    color: [u8; 3],
+    amount: f32,
+    seed: u64,
+) -> Result<(), String> {
+    let (w, h) = (img.w, img.h);
+    let mut rng = Rng::new(seed ^ 0x5eed);
+    for y in 0..h {
+        for x in 0..w {
+            let paint = match kind {
+                "spots" | "patches" => {
+                    value_noise(seed ^ 0x77, x as f32, y as f32, 4.0) > 1.0 - 0.32 * amount
+                }
+                "bands" | "stripes" => {
+                    let c = match facing {
+                        Facing::Side { long: true, .. } => Some(x),
+                        Facing::Top | Facing::Bottom => Some(y),
+                        Facing::Side { long: false, .. } => None,
+                    };
+                    c.is_some_and(|c| (c / 2) % 2 == 1)
+                }
+                "back" | "dorsal" => match facing {
+                    Facing::Top => {
+                        let m = w as f32 / 2.0;
+                        ((x as f32 + 0.5) - m).abs() <= (w as f32 * 0.18 * amount).max(0.6)
+                    }
+                    Facing::Side { .. } => y == 0,
+                    Facing::Bottom => false,
+                },
+                "speckles" | "dots" => rng.f() < 0.08 * amount,
+                // Hair or a cap: the whole top, the upper rows of the sides (more at
+                // the back), with a ragged fringe.
+                "cap" | "hair" => match facing {
+                    Facing::Top => true,
+                    Facing::Bottom => false,
+                    Facing::Side { back: true, .. } => y < h * 3 / 4,
+                    Facing::Side { long, .. } => {
+                        let rows = (h as f32 * 0.22 * amount).round().max(1.0) as usize;
+                        let fringe = usize::from((x * 7 + 3) % 5 < 2);
+                        let extra = if long {
+                            usize::from(x as f32 > w as f32 * 0.6)
+                        } else {
+                            0
+                        };
+                        y < rows + fringe + extra
+                    }
+                },
+                "socks" => {
+                    matches!(facing, Facing::Side { .. })
+                        && y as f32 >= h as f32 * (1.0 - 0.35 * amount)
+                }
+                other => {
+                    return Err(format!(
+                        "unknown markings \"{other}\" (spots, bands, back, speckles, socks, cap)"
+                    ));
+                }
+            };
+            if paint {
+                let k = speckle(rng.f(), 0.3);
+                img.set(x, y, shade(color, k));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Draws ASCII pixel art over an image. `.` and space keep the pixel.

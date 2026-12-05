@@ -73,6 +73,22 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         "mc_mini_golem",
         include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/mini_golem.json"),
     ),
+    (
+        "mc_mushroom_cow",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/mushroom_cow.json"),
+    ),
+    (
+        "mc_red_fox",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/red_fox.json"),
+    ),
+    (
+        "mc_knight",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/knight.json"),
+    ),
+    (
+        "mc_frost_sword",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/frost_sword.json"),
+    ),
 ];
 
 /// Result content of a tool call.
@@ -356,6 +372,177 @@ impl Session {
         Ok(summary)
     }
 
+    /// Builds several versions of a model (colours, rarities, block states,
+    /// or a whole tool set), saves each, previews them side by side and
+    /// optionally exports them together. The current model stays the same.
+    fn make_variants(&mut self, args: &Map<String, Value>) -> Result<ToolResult, String> {
+        let set = str_arg(args, "set");
+        let mut list: Vec<Value> = match args.get("variants") {
+            Some(Value::Array(a)) => a.clone(),
+            _ => Vec::new(),
+        };
+        let base: Value = if let Some(s) = set {
+            if s != "tools" {
+                return Err(format!("unknown set \"{s}\" (tools)"));
+            }
+            let material = str_arg(args, "material_name")
+                .unwrap_or("custom")
+                .to_owned();
+            let palette = args.get("palette").cloned().unwrap_or_else(|| json!({}));
+            if list.is_empty() {
+                for b in ["sword", "pickaxe", "axe", "shovel", "hoe"] {
+                    list.push(json!({"name": format!("{} {}", material, b).replace('_', " "), "template": "item", "build": b, "palette": palette}));
+                }
+            }
+            json!({"template": "item", "build": "sword"})
+        } else {
+            self.spec
+                .clone()
+                .ok_or("no model: build one first, or pass \"set\": \"tools\"")?
+        };
+        if list.is_empty() {
+            return Err("give \"variants\": [{\"name\": ..., \"palette\": {...}}, ...] or \"set\": \"tools\"".into());
+        }
+        let dir = self.resolve(str_arg(args, "save_dir").unwrap_or("variants"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let saved_project = self.project.take();
+        let saved_spec = self.spec.take();
+        let saved_palette = self.palette.clone();
+        let saved_path = self.path.take();
+        let mut built: Vec<(String, Project)> = Vec::new();
+        let mut files = Vec::new();
+        let mut images = Vec::new();
+        let mut errors = Vec::new();
+        for (i, v) in list.iter().enumerate() {
+            let mut spec = base.clone();
+            if let (Value::Object(s), Value::Object(o)) = (&mut spec, v) {
+                for (k, val) in o {
+                    match (k.as_str(), s.get_mut(k), val) {
+                        ("palette" | "colors", Some(Value::Object(dst)), Value::Object(src)) => {
+                            for (pk, pv) in src {
+                                dst.insert(pk.clone(), pv.clone());
+                            }
+                        }
+                        ("state", _, _) => {}
+                        _ => {
+                            s.insert(k.clone(), val.clone());
+                        }
+                    }
+                }
+            }
+            let state = v
+                .get("state")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| i.to_string());
+            match crate::spec::build(&spec) {
+                Ok((project, palette, _)) => {
+                    let id = crate::packs::model_id(&project);
+                    let path = match v.get("state").and_then(Value::as_str) {
+                        Some(st) => dir.join(format!("{id}_{st}.bbmodel")),
+                        None => dir.join(format!("{id}.bbmodel")),
+                    };
+                    std::fs::write(&path, bb_formats::bbmodel::compile(&project, false))
+                        .map_err(|e| e.to_string())?;
+                    files.push(path.display().to_string());
+                    self.project = Some(project.clone());
+                    self.palette = palette;
+                    if let Ok(img) = self.render(&["three_quarter".into()], 256, None, &[], false) {
+                        images.push(img);
+                    }
+                    built.push((state, project));
+                }
+                Err(e) => errors.push(format!("variant {i}: {e}")),
+            }
+        }
+        self.project = saved_project;
+        self.spec = saved_spec;
+        self.palette = saved_palette;
+        self.path = saved_path;
+        // Optional export of all of them together.
+        let mut export_text = String::new();
+        if let Some(Value::Object(ex)) = args.get("export") {
+            let format = ex
+                .get("format")
+                .and_then(Value::as_str)
+                .unwrap_or("java_resource_pack");
+            let out = self.resolve(
+                ex.get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("variants_pack"),
+            );
+            let ns = ex
+                .get("namespace")
+                .and_then(Value::as_str)
+                .unwrap_or("blockrust");
+            let mut written: Vec<PathBuf> = Vec::new();
+            if let Some(prop) = ex.get("property").and_then(Value::as_str) {
+                let block_id = ex
+                    .get("block_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        built
+                            .first()
+                            .map(|b| crate::packs::model_id(&b.1))
+                            .unwrap_or_default()
+                    });
+                written = crate::mcextra::java_block_states(&built, &out, ns, &block_id, prop)?;
+            } else {
+                for (_, p) in &built {
+                    let w = match format {
+                        "java_resource_pack" => crate::packs::java_resource_pack(p, &out, ns)?,
+                        "bedrock_addon" => crate::packs::bedrock_addon(
+                            p,
+                            &out.join(crate::packs::model_id(p)),
+                            ns,
+                        )?,
+                        "geckolib" => crate::mcextra::geckolib(p, &out, ns)?,
+                        other => {
+                            return Err(format!(
+                                "export.format \"{other}\": use java_resource_pack, bedrock_addon or geckolib"
+                            ));
+                        }
+                    };
+                    written.extend(w);
+                }
+                written.sort();
+                written.dedup();
+            }
+            export_text = format!(
+                "\nExported {} files (last: {}).",
+                written.len(),
+                written
+                    .last()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            );
+        }
+        let mut result = ToolResult::text(format!(
+            "Built {} variants:\n{}{}{}",
+            built.len(),
+            files.join("\n"),
+            if errors.is_empty() {
+                String::new()
+            } else {
+                format!("\nErrors:\n{}", errors.join("\n"))
+            },
+            export_text
+        ));
+        if !images.is_empty() {
+            let (w, h) = (images[0].width(), images[0].height());
+            let mut sheet = image::RgbaImage::new(w * images.len() as u32, h);
+            for (i, img) in images.iter().enumerate() {
+                image::imageops::overlay(&mut sheet, img, (i as u32 * w) as i64, 0);
+            }
+            result
+                .content
+                .push(Content::Text("Variants, left to right:".into()));
+            result.content.push(Content::Image(png_bytes(&sheet)));
+        }
+        Ok(result)
+    }
+
     fn save_to(&mut self, path: &Path) -> Result<(), String> {
         let project = self.project.as_ref().ok_or("no model yet")?;
         if let Some(parent) = path.parent() {
@@ -368,8 +555,16 @@ impl Session {
     }
 
     /// Text summary + a three-quarter preview, after a build or an edit.
-    fn built(&mut self, summary: Value, log: Option<Vec<String>>, preview: bool) -> ToolResult {
+    fn built(&mut self, mut summary: Value, log: Option<Vec<String>>, preview: bool) -> ToolResult {
         let mut text = String::new();
+        // A quick quality review rides along with every build.
+        if let Some(p) = &self.project {
+            let r = crate::review::review(p);
+            summary["review"] = json!({
+                "score": r.score,
+                "findings": r.findings.iter().map(|f| format!("[{}] {}", f.level, f.message)).collect::<Vec<_>>(),
+            });
+        }
         if let Some(log) = log {
             text.push_str(&format!("Changes: {}\n", log.join("; ")));
         }
@@ -473,6 +668,45 @@ impl Session {
                 let log = spec::edit(&mut spec, &changes)?;
                 let summary = self.set_model(spec)?;
                 Ok(self.built(summary, Some(log), preview))
+            }
+            "make_variants" => self.make_variants(args),
+            "palette_from_image" => {
+                let bytes = if let Some(p) = str_arg(args, "path") {
+                    std::fs::read(self.resolve(p)).map_err(|e| format!("cannot read {p}: {e}"))?
+                } else if let Some(d) = str_arg(args, "data") {
+                    let b64 = d.split_once("base64,").map_or(d, |(_, b)| b);
+                    base64::engine::general_purpose::STANDARD
+                        .decode(b64.trim())
+                        .map_err(|e| format!("\"data\" is not base64: {e}"))?
+                } else {
+                    return Err(
+                        "give \"path\" (an image file) or \"data\" (base64 PNG/JPEG)".into(),
+                    );
+                };
+                let img = image::load_from_memory(&bytes)
+                    .map_err(|e| format!("not an image: {e}"))?
+                    .to_rgba8();
+                let k = args.get("colors").and_then(Value::as_u64).unwrap_or(7) as usize;
+                let v = crate::refimg::from_image(&img, k);
+                let mut out = ToolResult::text(format!(
+                    "Colours of the reference (background removed), most common first, and a palette for templates (main, dark, belly, accent, ink). Put \"palette\" in the spec, adjust by eye, and keep proportions from the reference:\n{}",
+                    serde_json::to_string_pretty(&v).unwrap_or_default()
+                ));
+                out.structured = Some(v);
+                Ok(out)
+            }
+            "review_model" => {
+                let p = self
+                    .project
+                    .as_ref()
+                    .ok_or("no model yet: build or open one first")?;
+                let r = crate::review::review(p).to_json();
+                let mut out = ToolResult::text(format!(
+                    "Quality review (fix problems first, then warnings; re-run after edits):\n{}",
+                    serde_json::to_string_pretty(&r).unwrap_or_default()
+                ));
+                out.structured = Some(r);
+                Ok(out)
             }
             "get_model" => {
                 let spec = self.spec.as_ref().ok_or("no model yet")?;
@@ -604,6 +838,18 @@ impl Session {
                         vec![path.display().to_string()]
                     }
                     "obj" => crate::obj::export(&project, &path, None)?,
+                    "gltf" => {
+                        let path = path.with_extension("gltf");
+                        std::fs::write(&path, crate::gltf::to_gltf(&project))
+                            .map_err(|e| e.to_string())?;
+                        vec![path.display().to_string()]
+                    }
+                    "glb" => {
+                        let path = path.with_extension("glb");
+                        std::fs::write(&path, crate::gltf::to_glb(&project))
+                            .map_err(|e| e.to_string())?;
+                        vec![path.display().to_string()]
+                    }
                     "bedrock_geometry" => {
                         if project.elements.iter().any(|e| e.as_mesh().is_some()) {
                             return Err("Bedrock geometry only has boxes: this model uses meshes (spheres, cones...). Export obj or bbmodel, or rebuild with boxes only and \"format\": \"bedrock\".".into());
@@ -617,7 +863,7 @@ impl Session {
                             .map_err(|e| e.to_string())?;
                         vec![path.display().to_string()]
                     }
-                    "java_resource_pack" | "bedrock_addon" => {
+                    "java_resource_pack" | "bedrock_addon" | "geckolib" => {
                         let ns: String = str_arg(args, "namespace")
                             .unwrap_or("blockrust")
                             .to_ascii_lowercase()
@@ -630,15 +876,27 @@ impl Session {
                                 }
                             })
                             .collect();
-                        let files = if format == "java_resource_pack" {
-                            crate::packs::java_resource_pack(&project, &path, &ns)?
-                        } else {
-                            crate::packs::bedrock_addon(&project, &path, &ns)?
+                        let files = match format {
+                            "java_resource_pack" => {
+                                crate::packs::java_resource_pack(&project, &path, &ns)?
+                            }
+                            "geckolib" => crate::mcextra::geckolib(&project, &path, &ns)?,
+                            _ => crate::packs::bedrock_addon(&project, &path, &ns)?,
                         };
-                        let how = if format == "java_resource_pack" {
-                            "Put the .zip in .minecraft/resourcepacks and enable it. Give yourself the item with /give @s <base item>[item_model=\"NS:ID\"] (1.21.4+), or use the model in your own pack/mod."
-                        } else {
-                            "Double-click the .mcaddon to import it, enable both packs in a world, and spawn the mob with its spawn egg or /summon NS:ID."
+                        let item = crate::mcextra::kind_of(&project) == "item";
+                        let how = match format {
+                            "java_resource_pack" => {
+                                "Put the .zip in .minecraft/resourcepacks and enable it. Give yourself the item with /give @s <base item>[item_model=\"NS:ID\"] (1.21.4+), or use the model in your own pack/mod."
+                            }
+                            "geckolib" => {
+                                "Copy assets/NS into your mod's resources (Fabric/Forge/NeoForge with GeckoLib 4); the java/ folder has Model, Renderer and Entity/Item classes to adapt. This is how Java gets animated mobs and animated items."
+                            }
+                            _ if item => {
+                                "Double-click the .mcaddon to import it and enable both packs in a world; the item (an attachable: the 3D model shows in the hand and plays its animations) is in the creative inventory, or /give @s NS:ID. Fine-tune the hold poses in the attachable's animation file if needed."
+                            }
+                            _ => {
+                                "Double-click the .mcaddon to import it, enable both packs in a world, and spawn the mob with its spawn egg or /summon NS:ID."
+                            }
                         };
                         let id = project
                             .extra
@@ -789,6 +1047,38 @@ pub fn definitions() -> Value {
             "annotations": builds
         },
         {
+            "name": "make_variants",
+            "title": "Make variants or a set",
+            "description": "Builds several versions of the current model in one go: colour variants and rarities (\"variants\": [{\"name\": \"Frost Sword\", \"palette\": {...}}]), block states (give each a \"state\" and export with \"property\", e.g. a door open/closed or crop ages: one Java pack with a blockstate), or a whole tool set from one material (\"set\": \"tools\", \"palette\": {\"main\": ..., \"dark\": ..., \"belly\": ...}). Each variant may override any spec key (parts, face, markings...). Saves .bbmodel files, returns a side-by-side preview, and can export them all together. The current model is unchanged.",
+            "inputSchema": {"type": "object", "properties": {
+                "variants": {"type": "array", "items": {"type": "object"}, "description": "Overrides per variant: name, palette (merged), any other spec key, and optional state (for block states)."},
+                "set": {"type": "string", "enum": ["tools"], "description": "Instead of variants of the current model: sword, pickaxe, axe, shovel and hoe in one material."},
+                "material_name": {"type": "string", "description": "With set: the material word in the names (e.g. \"ruby\")."},
+                "palette": {"type": "object", "description": "With set: colours (main, dark, belly, trim, accent, wood, wood_dark)."},
+                "save_dir": {"type": "string", "description": "Folder for the .bbmodel files (default variants)."},
+                "export": {"type": "object", "description": "{format: java_resource_pack|bedrock_addon|geckolib, path, namespace, property?, block_id?}. With property, the variants become the states of one block."}
+            }},
+            "annotations": builds
+        },
+        {
+            "name": "palette_from_image",
+            "title": "Palette from a reference image",
+            "description": "Extracts the colours of a reference image (a drawing, screenshot or photo the user shared) with the background removed, and maps them to template roles (main, dark, belly, accent, ink). Use it to match a mob or item to its reference; read the proportions from the image yourself.",
+            "inputSchema": {"type": "object", "properties": {
+                "path": {"type": "string", "description": "Image file on this computer."},
+                "data": {"type": "string", "description": "Or the image as base64 (a data: URL is fine)."},
+                "colors": {"type": "integer", "description": "How many colours (2-12, default 7)."}
+            }},
+            "annotations": read_only
+        },
+        {
+            "name": "review_model",
+            "title": "Review model quality",
+            "description": "Checks the current model like an experienced Minecraft modeler would: flat or noisy textures, low contrast, a mob without a face, pivots away from the joints, z-fighting, floating cubes, entities sinking into the ground, limbs that never animate. Returns a 0-100 score and concrete fixes. Run it before showing a model and fix what it reports.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": read_only
+        },
+        {
             "name": "get_model",
             "title": "Get the current spec",
             "description": "Returns the spec of the current model, to review it before editing.",
@@ -827,9 +1117,9 @@ pub fn definitions() -> Value {
         {
             "name": "export_model",
             "title": "Export",
-            "description": "Exports the model. For Minecraft: java_resource_pack (folder + .zip with model, texture and item definition/blockstate) or bedrock_addon (resource + behaviour packs + .mcaddon with geometry, texture, animations, client entity and spawn egg); java_model (.json + .png); bedrock_geometry / bedrock_animation. Also obj (+mtl+png), png (1024 px render) and bbmodel.",
+            "description": "Exports the model. For Minecraft: java_resource_pack (folder + .zip: model, texture [+ .mcmeta flipbook when the spec has texture_animation], item definition/blockstate); bedrock_addon (.mcaddon: mobs get geometry, animations, client entity, AI and spawn egg; items become attachables, a 3D animated model in the hand); geckolib (Java mods: animated mobs AND animated items, with Model/Renderer/Entity/Item classes); java_model (.json + .png); bedrock_geometry / bedrock_animation. Also gltf/glb (Blender, Unity, Godot, web; with animations), obj (+mtl+png), png (1024 px render) and bbmodel.",
             "inputSchema": {"type": "object", "properties": {
-                "format": {"type": "string", "enum": ["java_resource_pack", "bedrock_addon", "java_model", "bedrock_geometry", "bedrock_animation", "obj", "png", "bbmodel"]},
+                "format": {"type": "string", "enum": ["java_resource_pack", "bedrock_addon", "geckolib", "gltf", "glb", "java_model", "bedrock_geometry", "bedrock_animation", "obj", "png", "bbmodel"]},
                 "path": {"type": "string", "description": "File path, or a folder path for packs (a .zip/.mcaddon is written next to it)."},
                 "namespace": {"type": "string", "description": "Packs only: resource namespace (default blockrust)."}
             }, "required": ["format", "path"]},

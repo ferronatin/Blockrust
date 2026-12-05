@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod ai_panel;
 mod anim_panel;
 mod app;
 mod controller_panel;
@@ -10,12 +11,14 @@ mod gizmo;
 mod outliner_panel;
 mod paint;
 mod panels;
+mod plugins;
 mod properties_panel;
 mod shell;
 mod start_screen;
 mod textures_panel;
 mod theme;
 mod ui_data;
+mod updater;
 mod uv_panel;
 mod viewport_panel;
 

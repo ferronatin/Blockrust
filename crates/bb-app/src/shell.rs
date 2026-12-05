@@ -1831,6 +1831,26 @@ pub fn status_bar(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         FontId::proportional(14.0),
         t::SUBTLE,
     );
+    // A newer release is out: a link on the right of the status bar.
+    if let Some((tag, url)) = app.updater.latest.clone() {
+        let text = format!("Nova versão {tag} disponível");
+        let galley = painter.layout_no_wrap(text, FontId::proportional(14.0), t::ACCENT);
+        let r = Rect::from_min_size(
+            Pos2::new(
+                rect.right() - 150.0 - galley.size().x,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley.size(),
+        );
+        let resp = ui
+            .interact(r, ui.scope_id().with("update_link"), Sense::click())
+            .on_hover_text(&url);
+        let color = if resp.hovered() { t::LIGHT } else { t::ACCENT };
+        painter.galley(r.min, galley, color);
+        if resp.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
     let right = Rect::from_center_size(
         Pos2::new(rect.right() - 11.0, rect.center().y),
         Vec2::new(20.0, 22.0),
@@ -2000,6 +2020,171 @@ pub fn dialogs(app: &mut BlockrustApp, ctx: &egui::Context) {
             }
             Some(false) => app.shell.rename = None,
             None => app.shell.rename_text = text,
+        }
+    }
+    if app.ai.open {
+        let mut open = true;
+        let mut send = false;
+        egui::Window::new("Assistente IA")
+            .open(&mut open)
+            .default_size([380.0, 460.0])
+            .min_width(300.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                let ai = &mut app.ai;
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("ai_model")
+                        .selected_text(crate::ai_panel::MODELS[ai.model].1)
+                        .show_ui(ui, |ui| {
+                            for (i, (_, label)) in crate::ai_panel::MODELS.iter().enumerate() {
+                                ui.selectable_value(&mut ai.model, i, *label);
+                            }
+                        });
+                    if ui.small_button("Limpar").clicked() {
+                        ai.clear();
+                    }
+                });
+                if ai.key.trim().is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Chave da API da Anthropic (fica só na memória; ou defina ANTHROPIC_API_KEY):").small().color(t::SUBTLE));
+                    ui.add(egui::TextEdit::singleline(&mut ai.key).password(true).hint_text("sk-ant-...").desired_width(f32::INFINITY));
+                }
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .min_scrolled_height(220.0)
+                    .max_height(320.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        if ai.lines.is_empty() {
+                            ui.label(egui::RichText::new("Peça mudanças no modelo aberto ou um modelo novo, por exemplo:\n• \"deixa o rabo maior e mais fofo\"\n• \"faz uma vaca de cogumelo andando\"\n• \"adiciona um chapéu de bruxa na cabeça\"").color(t::SUBTLE));
+                        }
+                        for line in &ai.lines {
+                            let (who, color) = if line.user { ("Você", t::ACCENT) } else { ("IA", t::LIGHT) };
+                            ui.label(egui::RichText::new(who).small().strong().color(color));
+                            ui.label(egui::RichText::new(&line.text).color(t::TEXT));
+                            ui.add_space(6.0);
+                        }
+                        if let Some(s) = &ai.status {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(egui::RichText::new(s).color(t::SUBTLE));
+                            });
+                        }
+                    });
+                ui.separator();
+                let resp = ui.add(
+                    egui::TextEdit::multiline(&mut ai.input)
+                        .hint_text("O que você quer mudar?")
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+                let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+                ui.horizontal(|ui| {
+                    let ok = !ai.busy && !ai.input.trim().is_empty();
+                    if ui.add_enabled(ok, egui::Button::new("Enviar")).clicked() || (enter && ok) {
+                        send = true;
+                    }
+                    ui.label(egui::RichText::new("Enter envia, Shift+Enter quebra linha. Cada resposta vira um passo de desfazer.").small().color(t::SUBTLE));
+                });
+            });
+        if send {
+            let text = app.ai.input.trim_end_matches('\n').to_owned();
+            app.ai.input = text;
+            let project = app.project.clone();
+            app.ai.send(&project);
+        }
+        if !open {
+            app.ai.open = false;
+        }
+    }
+    if app.plugins.open {
+        let mut run: Option<(usize, String)> = None;
+        let mut reload = false;
+        let has_project = !app.project.elements.is_empty() || !app.project.groups.is_empty();
+        let close = dialog(ctx, "plugins_dialog", "Extensões", 520.0, |ui| {
+            ui.label("Plugins são scripts Rhai (.rhai) que mudam o modelo. Cada ação vira um passo de desfazer (Ctrl+Z).");
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(380.0)
+                .show(ui, |ui| {
+                    for (i, p) in app.plugins.list.iter().enumerate() {
+                        egui::Frame::new()
+                            .fill(t::BACK)
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&p.name).strong().color(t::LIGHT));
+                                    let origin = match &p.path {
+                                        Some(path) => path.display().to_string(),
+                                        None => "incluído".into(),
+                                    };
+                                    ui.label(egui::RichText::new(origin).small().color(t::SUBTLE));
+                                });
+                                if !p.description.is_empty() {
+                                    ui.label(egui::RichText::new(&p.description).color(t::TEXT));
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    for a in &p.actions {
+                                        if ui
+                                            .add_enabled(has_project, egui::Button::new(&a.name))
+                                            .clicked()
+                                        {
+                                            run = Some((i, a.id.clone()));
+                                        }
+                                    }
+                                });
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
+            if let Some(m) = &app.plugins.message {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(m).color(t::SUBTLE));
+            }
+            ui.add_space(6.0);
+            let folders = crate::plugins::folders();
+            ui.label(
+                egui::RichText::new(format!(
+                    "Para instalar, coloque arquivos .rhai em: {}",
+                    folders
+                        .iter()
+                        .map(|f| f.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("  ou  ")
+                ))
+                .small()
+                .color(t::SUBTLE),
+            );
+            let mut done = false;
+            ui.horizontal(|ui| {
+                if button(ui, "Recarregar", false).clicked() {
+                    reload = true;
+                }
+                if button(ui, "Abrir pasta", false).clicked()
+                    && let Some(dir) = folders.last()
+                {
+                    let _ = std::fs::create_dir_all(dir);
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
+                }
+                if button(ui, "Fechar", true).clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    done = true;
+                }
+            });
+            done
+        });
+        if reload {
+            app.plugins.reload();
+        }
+        if let Some((i, a)) = run {
+            app.run_plugin(i, &a);
+        }
+        if close == Some(true) {
+            app.plugins.open = false;
         }
     }
     if app.shell.about {

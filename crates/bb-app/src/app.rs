@@ -88,6 +88,9 @@ pub struct BlockrustApp {
     last_file_check: Option<std::time::Instant>,
     /// Window chrome, tabs, menus and panels.
     pub shell: crate::shell::ShellState,
+    pub plugins: crate::plugins::Plugins,
+    pub updater: crate::updater::Updater,
+    pub ai: crate::ai_panel::AiPanel,
     /// Display mode: the slot being edited (`thirdperson_righthand`, ...).
     pub display_slot: String,
     /// Viewport area, for screenshots.
@@ -129,6 +132,9 @@ impl BlockrustApp {
             file_mtime: None,
             last_file_check: None,
             shell: Default::default(),
+            plugins: crate::plugins::Plugins::load(),
+            updater: crate::updater::Updater::start(),
+            ai: Default::default(),
             display_slot: "thirdperson_righthand".into(),
             viewport_rect: None,
             screenshot_pending: false,
@@ -176,6 +182,70 @@ impl BlockrustApp {
             let label = std::mem::take(&mut self.edit_label);
             self.history
                 .finish(&self.project, label, &Aspects::default());
+        }
+    }
+
+    /// Swaps in a whole new version of the project (from a plugin or the AI
+    /// assistant) as one undo step.
+    pub fn replace_project(&mut self, label: &str, new: Project) {
+        let before = Aspects {
+            elements: self.project.elements.iter().map(|e| e.uuid()).collect(),
+            groups: self.project.groups.iter().map(|g| g.uuid).collect(),
+            outliner: true,
+            textures: true,
+            project: true,
+            animations: true,
+        };
+        self.history.edit(&mut self.project, label, before, |p| {
+            let added = Aspects {
+                elements: new.elements.iter().map(|e| e.uuid()).collect(),
+                groups: new.groups.iter().map(|g| g.uuid).collect(),
+                ..Default::default()
+            };
+            let keep = p.name.clone();
+            *p = new;
+            if p.name.is_empty() {
+                p.name = keep;
+            }
+            ((), added)
+        });
+        self.after_history_jump();
+        self.revision += 1;
+        self.textures_revision += 1;
+    }
+
+    /// Runs a plugin action as one undo step.
+    pub fn run_plugin(&mut self, index: usize, action: &str) {
+        let Some(plugin) = self.plugins.list.get(index) else {
+            return;
+        };
+        let json = bb_formats::bbmodel::to_value(&self.project);
+        let selected: Vec<String> = self.selection.iter().map(|u| u.to_string()).collect();
+        let result = crate::plugins::run(plugin, action, json, &selected).and_then(|(v, log)| {
+            bb_formats::bbmodel::parse(&v.to_string())
+                .map(|p| (p, log))
+                .map_err(|e| format!("{}: {e}", plugin.name))
+        });
+        let label = plugin
+            .actions
+            .iter()
+            .find(|a| a.id == action)
+            .map_or(action.to_owned(), |a| a.name.clone());
+        match result {
+            Ok((new, log)) => {
+                self.replace_project(&label, new);
+                let msg = if log.is_empty() {
+                    label.clone()
+                } else {
+                    format!("{label}: {}", log.join("; "))
+                };
+                self.plugins.message = Some(msg.clone());
+                self.set_status(msg);
+            }
+            Err(e) => {
+                self.plugins.message = Some(format!("Erro: {e}"));
+                self.set_status(format!("Erro no plugin: {e}"));
+            }
         }
     }
 
@@ -1073,6 +1143,34 @@ impl BlockrustApp {
                 "animation_controllers.json",
                 bb_core::controller::compile(&bb_core::controller::load(&self.project)),
             ),
+            "gltf" => {
+                let name = if self.project.name.is_empty() {
+                    "model".to_owned()
+                } else {
+                    self.project.name.clone()
+                };
+                let mut dialog = rfd::FileDialog::new()
+                    .add_filter("glTF binário", &["glb"])
+                    .add_filter("glTF", &["gltf"])
+                    .set_file_name(format!("{name}.glb"));
+                if let Some(dir) = self.project_dir() {
+                    dialog = dialog.set_directory(dir);
+                }
+                if let Some(path) = dialog.save_file() {
+                    let result = if path.extension().is_some_and(|e| e == "gltf") {
+                        std::fs::write(&path, bb_mcp::gltf::to_gltf(&self.project))
+                    } else {
+                        std::fs::write(&path, bb_mcp::gltf::to_glb(&self.project))
+                    };
+                    match result {
+                        Ok(()) => self.set_status(format!("Exportado: {}", path.display())),
+                        Err(e) => {
+                            self.set_status(format!("Erro ao exportar {}: {e}", path.display()))
+                        }
+                    }
+                }
+                return;
+            }
             "obj" => {
                 let name = if self.project.name.is_empty() {
                     "model".to_owned()
@@ -1458,6 +1556,9 @@ impl BlockrustApp {
         if shortcut(cmd, Key::B) {
             self.shell.sidebars = !self.shell.sidebars;
         }
+        if shortcut(cmd, Key::J) {
+            self.ai.open = !self.ai.open;
+        }
         if !self.on_project_tab() {
             return;
         }
@@ -1637,6 +1738,13 @@ impl eframe::App for BlockrustApp {
         use crate::theme as t;
         let ctx = ui.ctx().clone();
         let start = std::time::Instant::now();
+        self.updater.poll();
+        if let Some(p) = self.ai.poll() {
+            self.replace_project("Assistente IA", p);
+        }
+        if self.ai.busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
 
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close

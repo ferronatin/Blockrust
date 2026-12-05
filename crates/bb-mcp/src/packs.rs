@@ -11,7 +11,7 @@ use base64::Engine;
 use bb_core::Project;
 use serde_json::{Value, json};
 
-fn write(path: &Path, bytes: &[u8], written: &mut Vec<PathBuf>) -> Result<(), String> {
+pub(crate) fn write(path: &Path, bytes: &[u8], written: &mut Vec<PathBuf>) -> Result<(), String> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
@@ -20,13 +20,13 @@ fn write(path: &Path, bytes: &[u8], written: &mut Vec<PathBuf>) -> Result<(), St
     Ok(())
 }
 
-fn texture_png(project: &Project) -> Option<Vec<u8>> {
+pub(crate) fn texture_png(project: &Project) -> Option<Vec<u8>> {
     let t = project.textures.first()?;
     let data = t.source.as_deref()?.split_once(";base64,")?.1;
     base64::engine::general_purpose::STANDARD.decode(data).ok()
 }
 
-fn model_id(project: &Project) -> String {
+pub(crate) fn model_id(project: &Project) -> String {
     project
         .extra
         .get("model_identifier")
@@ -42,14 +42,14 @@ fn model_id(project: &Project) -> String {
         })
 }
 
-fn pretty(v: &Value) -> Vec<u8> {
+pub(crate) fn pretty(v: &Value) -> Vec<u8> {
     serde_json::to_string_pretty(v)
         .unwrap_or_default()
         .into_bytes()
 }
 
 /// Zips a folder (stored + deflated files, folder-relative paths).
-fn zip_dir(
+pub(crate) fn zip_dir(
     dir: &Path,
     out: &Path,
     prefix: &str,
@@ -118,15 +118,15 @@ pub fn java_resource_pack(
         bb_formats::java_block::compile(&p).as_bytes(),
         &mut written,
     )?;
-    if let Some(png) = texture_png(project) {
-        write(
-            &assets
-                .join("textures")
-                .join(&folder)
-                .join(format!("{id}.png")),
-            &png,
-            &mut written,
-        )?;
+    if let Some((png, meta)) = crate::mcextra::texture_files(project)? {
+        let tex = assets
+            .join("textures")
+            .join(&folder)
+            .join(format!("{id}.png"));
+        write(&tex, &png, &mut written)?;
+        if let Some(m) = meta {
+            write(&tex.with_extension("png.mcmeta"), &pretty(&m), &mut written)?;
+        }
     }
     let model_ref = format!("{namespace}:{folder}/{id}");
     if folder == "block" {
@@ -160,7 +160,7 @@ pub fn java_resource_pack(
     Ok(written)
 }
 
-fn uuid() -> String {
+pub(crate) fn uuid() -> String {
     bb_core::new_uuid().to_string()
 }
 
@@ -172,10 +172,13 @@ pub fn bedrock_addon(
     dir: &Path,
     namespace: &str,
 ) -> Result<Vec<PathBuf>, String> {
-    if !matches!(
-        project.meta.model_format.as_str(),
-        "bedrock" | "bedrock_block"
-    ) {
+    let is_item = crate::mcextra::kind_of(project) == "item";
+    if !is_item
+        && !matches!(
+            project.meta.model_format.as_str(),
+            "bedrock" | "bedrock_block"
+        )
+    {
         return Err("this model is not a Bedrock model; build it with \"kind\": \"entity\" (or edition bedrock)".into());
     }
     let id = model_id(project);
@@ -192,6 +195,33 @@ pub fn bedrock_addon(
         ),
         &mut written,
     )?;
+    if is_item {
+        // Held items become attachables: the model shows in the hand and can animate.
+        let bp_header = json!({"name": format!("{} BP", project.name), "description": "Feito com Blockrust", "uuid": uuid(), "version": [1, 0, 0], "min_engine_version": [1, 20, 50]});
+        write(
+            &bp.join("manifest.json"),
+            &pretty(
+                &json!({"format_version": 2, "header": bp_header, "modules": [{"type": "data", "uuid": uuid(), "version": [1, 0, 0]}], "dependencies": [{"uuid": rp_uuid, "version": [1, 0, 0]}]}),
+            ),
+            &mut written,
+        )?;
+        crate::mcextra::bedrock_attachable(project, &rp, &bp, namespace, &mut written)?;
+        for lang in ["en_US", "pt_BR"] {
+            write(
+                &rp.join("texts").join(format!("{lang}.lang")),
+                format!("item.{full}={}\n", project.name).as_bytes(),
+                &mut written,
+            )?;
+        }
+        let addon = dir.with_extension("mcaddon");
+        let file = std::fs::File::create(&addon).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipWriter::new(file);
+        zip_dir(&rp, &addon, &format!("{id}_RP/"), &mut zip)?;
+        zip_dir(&bp, &addon, &format!("{id}_BP/"), &mut zip)?;
+        zip.finish().map_err(|e| e.to_string())?;
+        written.push(addon);
+        return Ok(written);
+    }
     let geo_text = bb_formats::bedrock::compile(project);
     let geo: Value = serde_json::from_str(&geo_text).map_err(|e| e.to_string())?;
     let geometry = geo

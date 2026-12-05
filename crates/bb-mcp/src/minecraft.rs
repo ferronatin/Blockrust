@@ -10,7 +10,10 @@ use bb_core::{Cube, Element, FaceDirection, FaceTexture, Group, Project, Texture
 use serde_json::{Map, Value, json};
 
 use crate::palette::{Palette, parse_color};
-use crate::pixel::{Atlas, Img, Material, Rgba, draw_art, pack, shade};
+use crate::pixel::{
+    Atlas, Facing, Img, Material, Rgba, draw_art, mob_shading, pack, paint_belly, paint_markings,
+    shade,
+};
 use crate::spec::{Stats, build_animation, expand_parts, num, opt_num, req3, vec3};
 
 type Res<T> = Result<T, String>;
@@ -266,6 +269,54 @@ impl Builder<'_> {
         let base = self.colors.material(shape, None, seed, at)?;
         let faces = shape.get("faces").and_then(Value::as_object);
         let mut out: [Option<Img>; 6] = Default::default();
+        // Painted lighting: on by default for entities ("shading": "mob"/number/"none").
+        let shading = match shape.get("shading") {
+            Some(Value::Number(n)) => n.as_f64().unwrap_or(1.0) as f32,
+            Some(Value::String(s)) if s == "none" || s == "flat" => 0.0,
+            Some(Value::String(_)) => 1.0,
+            Some(Value::Bool(b)) => f32::from(u8::from(*b)),
+            _ => {
+                if self.kind == Kind::Entity {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+        };
+        let belly = match shape.get("belly") {
+            Some(Value::String(c)) => Some((self.colors.rgb(c, &format!("{at}.belly"))?, 0.3)),
+            Some(Value::Object(o)) => {
+                let c = o
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("{at}.belly: needs \"color\""))?;
+                Some((
+                    self.colors.rgb(c, &format!("{at}.belly"))?,
+                    o.get("height").and_then(Value::as_f64).unwrap_or(0.3) as f32,
+                ))
+            }
+            _ => None,
+        };
+        let mut markings: Vec<(String, [u8; 3], f32)> = Vec::new();
+        let list = match shape.get("markings") {
+            Some(Value::Array(a)) => a.clone(),
+            Some(v @ Value::Object(_)) => vec![v.clone()],
+            _ => Vec::new(),
+        };
+        for m in &list {
+            let kind = m.get("type").and_then(Value::as_str).ok_or_else(|| {
+                format!("{at}.markings: needs \"type\" (spots, bands, back, speckles, socks)")
+            })?;
+            let c = m
+                .get("color")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{at}.markings: needs \"color\""))?;
+            markings.push((
+                kind.to_owned(),
+                self.colors.rgb(c, &format!("{at}.markings"))?,
+                m.get("amount").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+            ));
+        }
         for (fi, dir) in FaceDirection::ALL.into_iter().enumerate() {
             let fat = format!("{at}.faces.{}", dir.key());
             let spec = faces.and_then(|f| f.get(dir.key()));
@@ -317,7 +368,38 @@ impl Builder<'_> {
             } else {
                 0
             };
-            let mut img = mat.paint(w, h, variant);
+            let transparent = shape.get("transparent").and_then(Value::as_bool) == Some(true);
+            let mut img = if transparent {
+                Img::new(w, h, [0, 0, 0, 0])
+            } else {
+                mat.paint(w, h, variant)
+            };
+            let facing = match dir {
+                FaceDirection::Up => Facing::Top,
+                FaceDirection::Down => Facing::Bottom,
+                FaceDirection::East | FaceDirection::West => Facing::Side {
+                    long: true,
+                    back: false,
+                },
+                FaceDirection::North => Facing::Side {
+                    long: false,
+                    back: false,
+                },
+                FaceDirection::South => Facing::Side {
+                    long: false,
+                    back: true,
+                },
+            };
+            for m in &markings {
+                paint_markings(&mut img, facing, &m.0, m.1, m.2, seed + fi as u64)
+                    .map_err(|e| format!("{at}.markings: {e}"))?;
+            }
+            if let Some((c, frac)) = belly {
+                paint_belly(&mut img, facing, c, frac, seed + fi as u64);
+            }
+            if shading > 0.0 {
+                mob_shading(&mut img, facing, shading);
+            }
             if let Some((rows, map, off)) = art {
                 draw_art(&mut img, &rows, &map, off).map_err(|e| format!("{fat}: {e}"))?;
             }
@@ -631,11 +713,20 @@ pub fn expand_preset(
     let arms = bone_names(anim.get("arms"));
     let wings = bone_names(anim.get("wings"));
     let tail = bone_names(anim.get("tail"));
+    let ears = bone_names(anim.get("ears"));
+    let fins = bone_names(anim.get("fins"));
+    let axis = match anim.get("axis").and_then(Value::as_str) {
+        Some("y") => 1,
+        Some("z") => 2,
+        _ => 0,
+    };
     let head = bone_names(anim.get("head")).into_iter().next();
     let body = bone_names(anim.get("body")).into_iter().next();
     let targets = bone_names(anim.get("bones").filter(|b| b.is_string() || b.is_array()));
     for n in legs
         .iter()
+        .chain(&ears)
+        .chain(&fins)
         .chain(&arms)
         .chain(&wings)
         .chain(&tail)
@@ -695,7 +786,7 @@ pub fn expand_preset(
                 };
                 bones.insert(
                     l.clone(),
-                    json!({"rotation": swing(length, amp, opposite, 0)}),
+                    json!({"rotation": swing(length, amp, opposite, axis)}),
                 );
             }
             for a in &arms {
@@ -716,6 +807,27 @@ pub fn expand_preset(
                 let t = [0.0, length / 4.0, length / 2.0, length * 0.75, length];
                 let n = if run { -4.0 } else { -2.5 };
                 bones.insert(h.clone(), json!({"rotation": kf(&t, &[[0.0; 3], [n, 0.0, 0.0], [0.0; 3], [n, 0.0, 0.0], [0.0; 3]])}));
+            }
+            // Secondary motion: ears lag behind each step.
+            for e in &ears {
+                let t = [0.0, length * 0.35, length * 0.6, length * 0.85, length];
+                let a = if run { 14.0 } else { 8.0 } * amp_scale;
+                bones.insert(e.clone(), json!({"rotation": kf(&t, &[[0.0; 3], [-a, 0.0, 0.0], [0.0; 3], [-a, 0.0, 0.0], [0.0; 3]])}));
+            }
+            // Bipeds sway their hips a little from side to side.
+            if !quad
+                && !legs.is_empty()
+                && let Some(b) = &body
+                && let Some(Value::Object(m)) = bones.get_mut(b)
+            {
+                let a = 2.0 * amp_scale;
+                m.insert(
+                    "rotation".into(),
+                    kf(
+                        &[0.0, length / 4.0, length * 0.75, length],
+                        &[[0.0; 3], [0.0, 0.0, a], [0.0, 0.0, -a], [0.0; 3]],
+                    ),
+                );
             }
             for (i, t) in tail.iter().enumerate() {
                 let lag = (i as f64 + 1.0) * 0.08 * length;
@@ -761,6 +873,18 @@ pub fn expand_preset(
                 let s = if side(w) > 0.0 { 1.0 } else { -1.0 };
                 bones.insert(w.clone(), json!({"rotation": kf(&t3, &[[0.0; 3], [0.0, 0.0, 6.0 * s * amp_scale], [0.0; 3]])}));
             }
+            // A quick ear flick now and then (one ear leads the other).
+            for (i, e) in ears.iter().enumerate() {
+                let s = if side(e) > 0.0 { 1.0 } else { -1.0 };
+                let st = length * (0.55 + 0.05 * i as f64);
+                let t = [0.0, st, st + 0.08, st + 0.16, st + 0.24, length];
+                let a = 18.0 * amp_scale;
+                bones.insert(e.clone(), json!({"rotation": kf(&t, &[[0.0; 3], [0.0; 3], [-a, 0.0, a * 0.5 * s], [0.0; 3], [-a * 0.5, 0.0, 0.0], [0.0; 3]])}));
+            }
+            for f in &fins {
+                let s = if side(f) > 0.0 { 1.0 } else { -1.0 };
+                bones.insert(f.clone(), json!({"rotation": kf(&t3, &[[0.0; 3], [0.0, 0.0, 10.0 * s * amp_scale], [0.0; 3]])}));
+            }
         }
         "fly" => {
             length = if length > 0.0 { length } else { 0.5 } / speed;
@@ -780,11 +904,15 @@ pub fn expand_preset(
             length = if length > 0.0 { length } else { 0.6 } / speed;
             loop_mode = json!(false);
             let t = [0.0, length * 0.25, length * 0.5, length];
+            // Anticipation (wind-up), a fast strike that overshoots, then settle.
+            let t5 = [0.0, length * 0.3, length * 0.42, length * 0.6, length];
             if let Some(a) = arms.iter().find(|a| side(a) > 0.0).or(arms.first()) {
-                bones.insert(a.clone(), json!({"rotation": kf(&t, &[[0.0; 3], [150.0 * amp_scale, 0.0, 0.0], [50.0 * amp_scale, 0.0, 0.0], [0.0; 3]])}));
+                let k = amp_scale;
+                bones.insert(a.clone(), json!({"rotation": kf(&t5, &[[0.0; 3], [150.0 * k, 0.0, -10.0], [-20.0 * k, 0.0, 5.0], [10.0 * k, 0.0, 0.0], [0.0; 3]])}));
             }
             if let Some(b) = &body {
-                bones.insert(b.clone(), json!({"rotation": kf(&t, &[[0.0; 3], [4.0, 0.0, 0.0], [-8.0 * amp_scale, 0.0, 0.0], [0.0; 3]])}));
+                let k = amp_scale;
+                bones.insert(b.clone(), json!({"rotation": kf(&t5, &[[0.0; 3], [4.0, 12.0 * k, 0.0], [-8.0 * k, -10.0 * k, 0.0], [-2.0, -3.0, 0.0], [0.0; 3]])}));
             }
             if let Some(h) = &head
                 && arms.is_empty()
@@ -876,6 +1004,88 @@ pub fn expand_preset(
                 }),
             );
         }
+        "graze" | "eat" => {
+            length = if length > 0.0 { length } else { 3.0 } / speed;
+            let h = head
+                .clone()
+                .ok_or_else(|| format!("{at}: preset \"graze\" needs \"head\""))?;
+            // Head goes down to the grass, nibbles twice, comes back up.
+            let t = [
+                0.0,
+                length * 0.2,
+                length * 0.35,
+                length * 0.45,
+                length * 0.55,
+                length * 0.65,
+                length * 0.85,
+                length,
+            ];
+            let d = 55.0 * amp_scale;
+            bones.insert(h, json!({"rotation": kf(&t, &[[0.0; 3], [d, 0.0, 0.0], [d - 8.0, 0.0, 0.0], [d, 0.0, 0.0], [d - 8.0, 0.0, 0.0], [d, 0.0, 0.0], [0.0; 3], [0.0; 3]])}));
+            if let Some(b) = &body {
+                bones.insert(b.clone(), json!({"rotation": kf(&[0.0, length * 0.2, length * 0.65, length * 0.85], &[[0.0; 3], [3.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0; 3]])}));
+            }
+            for t in &tail {
+                let a = 12.0 * amp_scale;
+                bones.insert(t.clone(), json!({"rotation": kf(&[0.0, length * 0.25, length * 0.5, length * 0.75, length], &[[0.0; 3], [0.0, a, 0.0], [0.0, -a, 0.0], [0.0, a, 0.0], [0.0; 3]])}));
+            }
+        }
+        "wag" => {
+            length = if length > 0.0 { length } else { 0.5 } / speed;
+            let list = if tail.is_empty() {
+                targets.clone()
+            } else {
+                tail.clone()
+            };
+            if list.is_empty() {
+                return Err(format!("{at}: preset \"wag\" needs \"tail\""));
+            }
+            for (i, t) in list.iter().enumerate() {
+                let a = (25.0 + 10.0 * i as f64) * amp_scale;
+                let lag = 0.1 * i as f64 * length;
+                bones.insert(t.clone(), json!({"rotation": kf(&[0.0, length * 0.25 + lag, length * 0.75 + lag, length], &[[0.0; 3], [0.0, a, 0.0], [0.0, -a, 0.0], [0.0; 3]])}));
+            }
+        }
+        "swim" => {
+            length = if length > 0.0 { length } else { 1.0 } / speed;
+            let b = body
+                .clone()
+                .or_else(|| targets.first().cloned())
+                .ok_or_else(|| format!("{at}: preset \"swim\" needs \"body\""))?;
+            let a = 10.0 * amp_scale;
+            let t = [0.0, length / 4.0, length / 2.0, length * 0.75, length];
+            bones.insert(b, json!({"rotation": kf(&t, &[[0.0; 3], [0.0, a, 0.0], [0.0; 3], [0.0, -a, 0.0], [0.0; 3]]), "position": kf(&[0.0, length / 2.0, length], &[[0.0; 3], [0.0, 0.4 * amp_scale, 0.0], [0.0; 3]])}));
+            // The tail whips opposite to the body, a beat late.
+            for (i, tl) in tail.iter().enumerate() {
+                let ta = (25.0 + 8.0 * i as f64) * amp_scale;
+                bones.insert(tl.clone(), json!({"rotation": kf(&t, &[[0.0, -ta * 0.5, 0.0], [0.0, -ta, 0.0], [0.0, ta * 0.5, 0.0], [0.0, ta, 0.0], [0.0, -ta * 0.5, 0.0]])}));
+            }
+            for f in &fins {
+                let s = if side(f) > 0.0 { 1.0 } else { -1.0 };
+                bones.insert(f.clone(), json!({"rotation": kf(&[0.0, length / 2.0, length], &[[0.0, 0.0, 0.0], [0.0, 0.0, 25.0 * s * amp_scale], [0.0, 0.0, 0.0]])}));
+            }
+        }
+        "sit" => {
+            length = if length > 0.0 { length } else { 0.6 } / speed;
+            loop_mode = json!("hold");
+            let b = body
+                .clone()
+                .ok_or_else(|| format!("{at}: preset \"sit\" needs \"body\""))?;
+            bones.insert(b, json!({"rotation": kf(&[0.0, length], &[[0.0; 3], [-20.0 * amp_scale, 0.0, 0.0]]), "position": kf(&[0.0, length], &[[0.0; 3], [0.0, -3.0 * amp_scale, 0.0]])}));
+            for l in &legs {
+                let r = if front(l) { 20.0 } else { -70.0 };
+                bones.insert(
+                    l.clone(),
+                    json!({"rotation": kf(&[0.0, length], &[[0.0; 3], [r * amp_scale, 0.0, 0.0]])}),
+                );
+            }
+            if let Some(h) = &head {
+                bones.insert(
+                    h.clone(),
+                    json!({"rotation": kf(&[0.0, length], &[[0.0; 3], [15.0, 0.0, 0.0]])}),
+                );
+            }
+        }
         "death" => {
             length = if length > 0.0 { length } else { 1.0 } / speed;
             loop_mode = json!("hold");
@@ -887,7 +1097,7 @@ pub fn expand_preset(
         }
         other => {
             return Err(format!(
-                "{at}: unknown preset \"{other}\" (walk, run, idle, fly, attack, look, spin, bob, showcase, swing, hop, death)"
+                "{at}: unknown preset \"{other}\" (walk, run, idle, fly, attack, look, graze, wag, swim, sit, spin, bob, showcase, swing, hop, death)"
             ));
         }
     }
@@ -916,7 +1126,9 @@ pub fn expand_preset(
 
 // --------------------------------------------------------------- build --
 
-pub fn build(spec: &Value) -> Res<(Project, Palette, Stats)> {
+pub fn build(original: &Value) -> Res<(Project, Palette, Stats)> {
+    let expanded = crate::templates::expand(original)?;
+    let spec = &expanded;
     let root = spec.as_object().ok_or("the spec must be a JSON object")?;
     let name = root
         .get("name")
@@ -1294,7 +1506,9 @@ pub fn build(spec: &Value) -> Res<(Project, Palette, Stats)> {
     if palette.names.is_empty() {
         return Err("no colours: add a \"palette\" or give shapes hex colours".into());
     }
-    project.extra.insert("blockrust_spec".into(), spec.clone());
+    project
+        .extra
+        .insert("blockrust_spec".into(), original.clone());
     let _ = num;
     Ok((project, palette, stats))
 }
