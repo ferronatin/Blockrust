@@ -1,0 +1,49 @@
+{
+  "name": "Capybara",
+  "description": "A chunky Bedrock entity with box UV: fur materials, pixel-art face, mirrored legs sharing UVs, and walk/idle/look animations from presets.",
+  "style": "minecraft",
+  "kind": "entity",
+  "palette": {
+    "fur": "#9b6a43",
+    "fur_dark": "#6e4729",
+    "snout": "#4a2e1c",
+    "ink": "#1d1410",
+    "white": "#f6f1e7",
+    "orange": "#ff9f1c",
+    "leaf": "#5fa83a"
+  },
+  "colors": {"#": "ink", "w": "white", "s": "snout", "d": "fur_dark"},
+  "parts": [
+    {"name": "body", "pivot": [0, 9, 0], "shapes": [
+      {"type": "box", "from": [-5, 5, -7], "to": [5, 14, 9], "color": "fur", "material": "fur",
+        "faces": {"south": {"art": ["....dd....", "...dddd...", "....dd...."], "at": [0, 1]}}}
+    ]},
+    {"name": "head", "parent": "body", "pivot": [0, 12, -7], "shapes": [
+      {"type": "box", "from": [-4, 8, -16], "to": [4, 16, -7], "color": "fur", "material": "fur",
+        "faces": {"north": {"art": [
+          "........",
+          "........",
+          ".#w..w#.",
+          ".##..##.",
+          "........",
+          "..ssss..",
+          ".ss##ss.",
+          ".ssssss."
+        ], "at": [0, 0]}}},
+      {"name": "ear", "type": "box", "from": [2, 16, -10], "to": [4, 17, -8], "color": "fur_dark", "material": "fur", "mirror_x": true},
+      {"name": "orange", "type": "box", "from": [-1.5, 16, -13], "to": [1.5, 18, -10], "color": "orange", "material": "solid", "border": "bevel"},
+      {"name": "stem", "type": "box", "from": [-0.5, 18, -12], "to": [0.5, 19, -11], "color": "leaf", "material": "solid"}
+    ]},
+    {"name": "leg_front_right", "parent": "body", "pivot": [3, 6, -4], "mirror_x": true, "shapes": [
+      {"type": "box", "from": [1.5, 0, -6], "to": [4.5, 6, -3], "color": "fur_dark", "material": "fur"}
+    ]},
+    {"name": "leg_back_right", "parent": "body", "pivot": [3, 6, 6], "mirror_x": true, "shapes": [
+      {"type": "box", "from": [1.5, 0, 4.5], "to": [4.5, 6, 7.5], "color": "fur_dark", "material": "fur"}
+    ]}
+  ],
+  "animations": [
+    {"name": "walk", "preset": "walk", "legs": ["leg_front_right", "leg_front_left", "leg_back_right", "leg_back_left"], "body": "body", "head": "head", "length": 1.0},
+    {"name": "idle", "preset": "idle", "body": "body", "head": "head"},
+    {"name": "look_around", "preset": "look", "head": "head"}
+  ]
+}

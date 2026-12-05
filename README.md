@@ -12,6 +12,47 @@ viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 > UV, pintura com camadas, animação com editor de curvas, IK, controladores e efeitos, e
 > import/export Java Block, Bedrock e OBJ. Faltam glTF/FBX e plugins. Veja o [roadmap](#roadmap).
 
+## Modelos no estilo Minecraft com IA
+
+![Modelos gerados pelo MCP no estilo Minecraft: espada de rubi, martelo, minério de ametista, capivara, golem de musgo e mariposa](docs/minecraft-examples.png)
+
+Com `"style": "minecraft"` (ou só `"kind"`), o servidor MCP cria modelos que seguem as regras do
+Minecraft de verdade:
+
+- **1 texel por unidade** (16 por bloco), com texturas pixel a pixel.
+- **28 materiais procedurais** com sombras matizadas, no tom do jogo: `stone`, `cobblestone`,
+  `planks`, `log`, `bricks`, `ore`, `leaves`, `grass_side`, `wool`, `metal`, `gem`, `fur`,
+  `scales`, `glass`, `obsidian`, `slime` e outros.
+- **Pixel art** desenhada como texto (`"art"`), com bordas e cores com variação de sombra
+  (`cor+1`, `cor-1`).
+- **Três tipos de modelo:**
+  - `kind: "item"`: espadas e ferramentas feitas a partir de um sprite de 16×16. Cada fileira de
+    pixels vira um cubo, como o `item/generated` do jogo, então o item tem espessura de verdade.
+  - `kind: "block"`: blocos de 16×16×16 que respeitam as regras do Java (um eixo de rotação,
+    só ±22,5°/±45°, limites de -16 a 32).
+  - `kind: "entity"`: mobs com **box UV** igual ao vanilla. As cópias espelhadas (pernas,
+    braços) dividem a mesma área da textura, e o atlas é empacotado em potência de 2.
+- **Animações prontas** (`walk`, `run`, `idle`, `fly`, `attack`, `look`, `spin`, `bob`,
+  `swing`, `hop`, `death`, `showcase`). O servidor descobre qual perna é esquerda ou direita, e
+  quadrúpedes andam em pares diagonais.
+- **Exportação pronta para o jogo:**
+  - `java_resource_pack`: modelo, textura, `items/<id>.json`, blockstate e `pack.mcmeta`, mais
+    um `.zip`.
+  - `bedrock_addon`: resource pack e behavior pack com entidade, IA de andar e ovo, mais um
+    `.mcaddon`.
+  - `java_model`: só o JSON e o PNG do modelo.
+- **Prévia na posição de uso**: na mão, na GUI, no chão (`display`).
+
+No Java, itens e blocos não têm animação. Para mobs animados, use `edition: "bedrock"` ou salve
+como `.bbmodel`. Os exemplos ficam em
+[`skills/blockrust-lowpoly/assets/minecraft`](skills/blockrust-lowpoly/assets/minecraft) e o guia
+completo em [`references/minecraft.md`](skills/blockrust-lowpoly/references/minecraft.md).
+
+```sh
+blockrust-mcp example mc_ruby_sword > espada.json
+blockrust-mcp build espada.json espada.bbmodel --png espada.png
+```
+
 ## Modelos low-poly com IA (MCP + Skill)
 
 ![Exemplos gerados pelo servidor MCP: raposa, pinguim, pinheiro, casa-cogumelo e cristal](docs/mcp-examples.png)

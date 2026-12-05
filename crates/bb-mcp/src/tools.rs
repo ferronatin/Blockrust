@@ -20,6 +20,8 @@ pub const GUIDE: &str =
     include_str!("../../../skills/blockrust-lowpoly/references/design-guide.md");
 pub const SPEC_REFERENCE: &str =
     include_str!("../../../skills/blockrust-lowpoly/references/spec.md");
+pub const MINECRAFT_GUIDE: &str =
+    include_str!("../../../skills/blockrust-lowpoly/references/minecraft.md");
 
 /// Built-in example specs (also shipped in the skill's assets).
 pub const EXAMPLES: &[(&str, &str)] = &[
@@ -42,6 +44,34 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     (
         "crystal",
         include_str!("../../../skills/blockrust-lowpoly/assets/examples/crystal.json"),
+    ),
+    (
+        "mc_amethyst_ore",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/amethyst_ore.json"),
+    ),
+    (
+        "mc_glow_moth",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/glow_moth.json"),
+    ),
+    (
+        "mc_ruby_sword",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/ruby_sword.json"),
+    ),
+    (
+        "mc_war_hammer",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/war_hammer.json"),
+    ),
+    (
+        "mc_lantern_block",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/lantern_block.json"),
+    ),
+    (
+        "mc_capybara",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/capybara.json"),
+    ),
+    (
+        "mc_mini_golem",
+        include_str!("../../../skills/blockrust-lowpoly/assets/minecraft/mini_golem.json"),
     ),
 ];
 
@@ -196,6 +226,20 @@ impl Session {
         times: &[f64],
         grid: bool,
     ) -> Result<image::RgbaImage, String> {
+        self.render_display(views, size, animation, times, grid, None)
+    }
+
+    /// Like `render`, optionally showing a Java display slot transform
+    /// (`gui`, `thirdperson_righthand`, ...).
+    pub fn render_display(
+        &mut self,
+        views: &[String],
+        size: u32,
+        animation: Option<&str>,
+        times: &[f64],
+        grid: bool,
+        display: Option<&str>,
+    ) -> Result<image::RgbaImage, String> {
         let project = self
             .project
             .clone()
@@ -221,12 +265,44 @@ impl Session {
             ),
             None => None,
         };
+        let model_matrix = match display {
+            Some(slot) => {
+                let d = project.extra.get("display").and_then(|d| d.get(slot)).ok_or_else(|| {
+                    format!("this model has no display settings for \"{slot}\" (Java blocks/items have gui, ground, fixed, head, thirdperson_righthand, firstperson_righthand...)")
+                })?;
+                let v = |k: &str, def: f32| -> glam::Vec3 {
+                    let a = d.get(k).and_then(Value::as_array);
+                    let g = |i: usize| {
+                        a.and_then(|a| a.get(i))
+                            .and_then(Value::as_f64)
+                            .map_or(def, |x| x as f32)
+                    };
+                    glam::Vec3::new(g(0), g(1), g(2))
+                };
+                let r = v("rotation", 0.0);
+                let rot = bb_core::transform::rotation_quat([r.x as f64, r.y as f64, r.z as f64]);
+                let c = glam::Vec3::splat(8.0);
+                Some(
+                    glam::Mat4::from_translation(c + v("translation", 0.0))
+                        * glam::Mat4::from_scale_rotation_translation(
+                            v("scale", 1.0),
+                            rot,
+                            glam::Vec3::ZERO,
+                        )
+                        * glam::Mat4::from_translation(-c),
+                )
+            }
+            None => None,
+        };
         let mut base = bb_render::headless::framed_camera(&project);
         base.distance *= 0.8;
         let dir = self
             .path
             .as_ref()
             .and_then(|p| p.parent().map(Path::to_path_buf));
+        // Java blocks and items are seen from the south (+Z) in the game's
+        // inventory, entities face north (-Z): "front" follows that.
+        let item_like = project.meta.model_format == "java_block";
         let mut sampler = bb_anim::Sampler::default();
         let mut frames = Vec::new();
         let times: Vec<f64> = if times.is_empty() {
@@ -238,8 +314,11 @@ impl Session {
         for t in &times {
             let pose = anim.as_ref().map(|a| sampler.pose(&project, a, *t));
             for v in views {
-                let (yaw, pitch) =
+                let (mut yaw, pitch) =
                     view_angles(v).ok_or_else(|| format!("unknown view \"{v}\" (front, back, left, right, top, three_quarter, three_quarter_back, low)"))?;
+                if item_like {
+                    yaw += 180.0;
+                }
                 let camera = OrbitCamera {
                     yaw: yaw.to_radians(),
                     pitch: pitch.to_radians(),
@@ -248,6 +327,7 @@ impl Session {
                 let options = SceneOptions {
                     show_grid: grid,
                     pose: pose.clone(),
+                    model_matrix,
                     ..Default::default()
                 };
                 frames.push(renderer.render(
@@ -341,8 +421,13 @@ impl Session {
                     text.push_str(GUIDE);
                     text.push_str("\n\n");
                 }
-                if topic != "design" {
+                if topic == "minecraft" {
+                    text.clear();
+                    text.push_str(MINECRAFT_GUIDE);
+                } else if topic != "design" {
                     text.push_str(SPEC_REFERENCE);
+                    text.push_str("\n\n");
+                    text.push_str(MINECRAFT_GUIDE);
                 }
                 Ok(ToolResult::text(text))
             }
@@ -440,7 +525,14 @@ impl Session {
                         .collect();
                 }
                 let grid = args.get("grid").and_then(Value::as_bool).unwrap_or(true);
-                let img = self.render(&views, size, animation, &times, grid)?;
+                let img = self.render_display(
+                    &views,
+                    size,
+                    animation,
+                    &times,
+                    grid,
+                    str_arg(args, "display"),
+                )?;
                 let png = png_bytes(&img);
                 let mut r = ToolResult::text(format!(
                     "Rendered views {views:?}{}.",
@@ -525,6 +617,67 @@ impl Session {
                             .map_err(|e| e.to_string())?;
                         vec![path.display().to_string()]
                     }
+                    "java_resource_pack" | "bedrock_addon" => {
+                        let ns: String = str_arg(args, "namespace")
+                            .unwrap_or("blockrust")
+                            .to_ascii_lowercase()
+                            .chars()
+                            .map(|c| {
+                                if c.is_ascii_alphanumeric() || c == '_' {
+                                    c
+                                } else {
+                                    '_'
+                                }
+                            })
+                            .collect();
+                        let files = if format == "java_resource_pack" {
+                            crate::packs::java_resource_pack(&project, &path, &ns)?
+                        } else {
+                            crate::packs::bedrock_addon(&project, &path, &ns)?
+                        };
+                        let how = if format == "java_resource_pack" {
+                            "Put the .zip in .minecraft/resourcepacks and enable it. Give yourself the item with /give @s <base item>[item_model=\"NS:ID\"] (1.21.4+), or use the model in your own pack/mod."
+                        } else {
+                            "Double-click the .mcaddon to import it, enable both packs in a world, and spawn the mob with its spawn egg or /summon NS:ID."
+                        };
+                        let id = project
+                            .extra
+                            .get("model_identifier")
+                            .and_then(Value::as_str)
+                            .unwrap_or("model");
+                        return Ok(ToolResult::text(format!(
+                            "Wrote {} files:\n{}\n\n{}",
+                            files.len(),
+                            files
+                                .iter()
+                                .map(|f| f.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                            how.replace("NS", &ns).replace("ID", id)
+                        )));
+                    }
+                    "java_model" => {
+                        if project.meta.model_format != "java_block" {
+                            return Err("not a Java block/item model (use kind block/item)".into());
+                        }
+                        std::fs::write(&path, bb_formats::java_block::compile(&project))
+                            .map_err(|e| e.to_string())?;
+                        let png = path.with_extension("png");
+                        if let Some(t) = project.textures.first()
+                            && let Some(data) = t
+                                .source
+                                .as_deref()
+                                .and_then(|s| s.split_once(";base64,"))
+                                .map(|x| x.1)
+                        {
+                            use base64::Engine;
+                            let bytes = base64::engine::general_purpose::STANDARD
+                                .decode(data)
+                                .map_err(|e| e.to_string())?;
+                            std::fs::write(&png, bytes).map_err(|e| e.to_string())?;
+                        }
+                        vec![path.display().to_string(), png.display().to_string()]
+                    }
                     "png" => {
                         let img = self.render(&["three_quarter".into()], 1024, None, &[], false)?;
                         img.save(&path).map_err(|e| e.to_string())?;
@@ -532,7 +685,7 @@ impl Session {
                     }
                     other => {
                         return Err(format!(
-                            "unknown format \"{other}\" (bbmodel, obj, bedrock_geometry, bedrock_animation, png)"
+                            "unknown format \"{other}\" (bbmodel, java_resource_pack, bedrock_addon, obj, java_model, bedrock_geometry, bedrock_animation, png)"
                         ));
                     }
                 };
@@ -580,7 +733,7 @@ impl Session {
 pub fn definitions() -> Value {
     let spec_schema = json!({
         "type": "object",
-        "description": "Model spec: {name, palette: {colorName: '#hex'}, shading?: 'gradient'|'flat'|'facets', parts: [{name, parent?, pivot: [x,y,z], rotation?, mirror_x?, shapes: [{type: box|sphere|cylinder|cone|pyramid|prism|plane|mesh, color, ...}]}], animations?: [{name, length, loop?, bones: {partName: {rotation|position|scale: {time: [x,y,z]}}}}]}. Units: 1 = 1/16 block, y up, the model faces -Z and stands on y = 0. Call get_guide for the full reference.",
+        "description": "Model spec. Minecraft style: {style: 'minecraft', kind: 'block'|'item'|'entity', name, palette: {name: '#hex'}, colors?: {char: colorName}, parts: [{name, parent?, pivot, mirror_x?, shapes: [{type: 'box', from, to, color, material: 'stone'|'planks'|'fur'|'metal'|..., border?, faces?: {north: {art: ['..##..'], colors}}} | {type: 'sprite', art: [16 rows]}]}], animations?: [{name, preset: 'walk'|'idle'|'attack'|..., legs, arms, head, body} | {name, bones: {...}}]}. Smooth low-poly: shapes box|sphere|cylinder|cone|pyramid|prism|plane|mesh with shading. Units: 1 = 1 pixel (16 = 1 block), y up; entities face -Z and stand on y = 0, Java blocks/items live in 0..16. Call get_guide for the full reference.",
         "additionalProperties": true
     });
     let read_only = json!({"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false});
@@ -590,8 +743,8 @@ pub fn definitions() -> Value {
         {
             "name": "get_guide",
             "title": "Low-poly design guide and spec reference",
-            "description": "Read this first. Returns the art direction for beautiful low-poly models (proportions, palettes, shading, animation tips) and the full reference of the model spec used by build_model.",
-            "inputSchema": {"type": "object", "properties": {"topic": {"type": "string", "enum": ["all", "design", "spec"], "description": "Default all."}}},
+            "description": "Read this first. Returns the art direction and the full reference of the model spec used by build_model, for Minecraft-style models (blocks, items, swords, entities with pixel-art textures, box UV and animation presets) and smooth low-poly models.",
+            "inputSchema": {"type": "object", "properties": {"topic": {"type": "string", "enum": ["all", "design", "spec", "minecraft"], "description": "Default all. 'minecraft' = the Minecraft-style guide (blocks, items, entities, pixel art, presets, packs)."}}},
             "annotations": read_only
         },
         {
@@ -652,6 +805,7 @@ pub fn definitions() -> Value {
                 "times": {"type": "array", "items": {"type": "number"}, "description": "Seconds; default 4 frames across the animation."},
                 "size": {"type": "integer", "description": "Pixels per view, 128-1024 (default 512)."},
                 "grid": {"type": "boolean"},
+                "display": {"type": "string", "description": "Java blocks/items: preview a display slot (gui, ground, fixed, head, thirdperson_righthand, firstperson_righthand)."},
                 "save_path": {"type": "string", "description": "Also write the PNG here."}
             }},
             "annotations": read_only
@@ -673,10 +827,11 @@ pub fn definitions() -> Value {
         {
             "name": "export_model",
             "title": "Export",
-            "description": "Exports the model: obj (+mtl+png, for Blender/engines), bedrock_geometry (boxes only), bedrock_animation, png (1024 px render) or bbmodel.",
+            "description": "Exports the model. For Minecraft: java_resource_pack (folder + .zip with model, texture and item definition/blockstate) or bedrock_addon (resource + behaviour packs + .mcaddon with geometry, texture, animations, client entity and spawn egg); java_model (.json + .png); bedrock_geometry / bedrock_animation. Also obj (+mtl+png), png (1024 px render) and bbmodel.",
             "inputSchema": {"type": "object", "properties": {
-                "format": {"type": "string", "enum": ["obj", "bedrock_geometry", "bedrock_animation", "png", "bbmodel"]},
-                "path": {"type": "string"}
+                "format": {"type": "string", "enum": ["java_resource_pack", "bedrock_addon", "java_model", "bedrock_geometry", "bedrock_animation", "obj", "png", "bbmodel"]},
+                "path": {"type": "string", "description": "File path, or a folder path for packs (a .zip/.mcaddon is written next to it)."},
+                "namespace": {"type": "string", "description": "Packs only: resource namespace (default blockrust)."}
             }, "required": ["format", "path"]},
             "annotations": writes
         },

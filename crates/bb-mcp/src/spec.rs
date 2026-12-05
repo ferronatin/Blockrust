@@ -70,12 +70,12 @@ impl Stats {
     }
 }
 
-fn num(v: &Value, at: &str) -> Res<f64> {
+pub(crate) fn num(v: &Value, at: &str) -> Res<f64> {
     v.as_f64()
         .ok_or_else(|| format!("{at}: expected a number, got {v}"))
 }
 
-fn vec3(v: Option<&Value>, at: &str) -> Res<Option<[f64; 3]>> {
+pub(crate) fn vec3(v: Option<&Value>, at: &str) -> Res<Option<[f64; 3]>> {
     match v {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) => {
@@ -89,11 +89,11 @@ fn vec3(v: Option<&Value>, at: &str) -> Res<Option<[f64; 3]>> {
     }
 }
 
-fn req3(o: &Map<String, Value>, key: &str, at: &str) -> Res<[f64; 3]> {
+pub(crate) fn req3(o: &Map<String, Value>, key: &str, at: &str) -> Res<[f64; 3]> {
     vec3(o.get(key), &format!("{at}.{key}"))?.ok_or_else(|| format!("{at}: missing \"{key}\""))
 }
 
-fn opt_num(o: &Map<String, Value>, key: &str, default: f64, at: &str) -> Res<f64> {
+pub(crate) fn opt_num(o: &Map<String, Value>, key: &str, default: f64, at: &str) -> Res<f64> {
     match o.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => num(v, &format!("{at}.{key}")),
@@ -189,9 +189,10 @@ impl Ctx<'_> {
 }
 
 /// Mirrors a shape description across X.
-fn mirror_shape(shape: &Map<String, Value>) -> Map<String, Value> {
+pub(crate) fn mirror_shape(shape: &Map<String, Value>) -> Map<String, Value> {
     let mut m = shape.clone();
     m.remove("mirror_x");
+    m.insert("_mirrored".into(), json!(true));
     let neg_x = |v: &Value| -> Value {
         match v {
             Value::Array(a) if a.len() == 3 => {
@@ -554,7 +555,7 @@ fn build_shape(
 
 /// Expands `mirror_x` parts into mirrored copies of themselves and their
 /// descendants.
-fn expand_parts(parts: &[Value]) -> Res<Vec<Map<String, Value>>> {
+pub(crate) fn expand_parts(parts: &[Value]) -> Res<Vec<Map<String, Value>>> {
     let mut list: Vec<Map<String, Value>> = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         let o = p
@@ -694,7 +695,12 @@ fn parse_interpolation(v: Option<&Value>, default: Interpolation) -> Interpolati
     }
 }
 
-fn build_animation(project: &Project, a: &Value, model_id: &str, at: &str) -> Res<Animation> {
+pub(crate) fn build_animation(
+    project: &Project,
+    a: &Value,
+    model_id: &str,
+    at: &str,
+) -> Res<Animation> {
     let o = a
         .as_object()
         .ok_or_else(|| format!("{at}: expected an object"))?;
@@ -798,7 +804,12 @@ fn build_animation(project: &Project, a: &Value, model_id: &str, at: &str) -> Re
 }
 
 /// Builds a project from a spec. Returns the project, its palette and stats.
+/// Specs with `"style": "minecraft"` (or a `kind`) use the Minecraft builder.
 pub fn build(spec: &Value) -> Res<(Project, Palette, Stats)> {
+    if spec.get("style").and_then(Value::as_str) == Some("minecraft") || spec.get("kind").is_some()
+    {
+        return crate::minecraft::build(spec);
+    }
     let root = spec
         .as_object()
         .ok_or("the spec must be a JSON object with \"name\", \"palette\" and \"parts\"")?;
@@ -994,7 +1005,17 @@ pub fn edit(spec: &mut Value, edit: &Map<String, Value>) -> Res<Vec<String>> {
     let root = spec
         .as_object_mut()
         .ok_or("the current spec is not an object")?;
-    for key in ["name", "format", "shading", "seed"] {
+    for key in [
+        "name",
+        "format",
+        "shading",
+        "seed",
+        "style",
+        "kind",
+        "edition",
+        "display",
+        "texture_size",
+    ] {
         if let Some(v) = edit.get(key) {
             root.insert(key.into(), v.clone());
             log.push(format!("set {key}"));

@@ -1,0 +1,42 @@
+{
+  "name": "Ruby Sword",
+  "description": "A handheld item from a 16x16 pixel-art sprite, extruded one pixel deep like Minecraft's item/generated, with the vanilla handheld display.",
+  "style": "minecraft",
+  "kind": "item",
+  "palette": {
+    "outline": "#2a0f14",
+    "ruby": "#d9203d",
+    "ruby_dark": "#8e1028",
+    "shine": "#ff8a96",
+    "gold": "#f2c14e",
+    "gold_dark": "#a8731f",
+    "grip": "#5b3a24",
+    "grip_dark": "#3a2416"
+  },
+  "colors": {
+    "#": "outline", "r": "ruby", "d": "ruby_dark", "s": "shine",
+    "g": "gold", "G": "gold_dark", "h": "grip", "H": "grip_dark"
+  },
+  "parts": [
+    {"name": "sword", "pivot": [8, 8, 8], "shapes": [
+      {"type": "sprite", "art": [
+        "............###.",
+        "...........#ssr#",
+        "..........#srrd#",
+        ".........#srrd#.",
+        "........#srrd#..",
+        ".......#srrd#...",
+        "......#srrd#....",
+        "..##.#srrd#.....",
+        "..#g#srrd#......",
+        "...#grrd#.......",
+        "....#gG#........",
+        "...#hH#gg#......",
+        "..#hH#.#G#......",
+        ".#hH#...##......",
+        "#gG#............",
+        ".##............."
+      ]}
+    ]}
+  ]
+}
