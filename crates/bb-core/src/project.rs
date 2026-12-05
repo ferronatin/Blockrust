@@ -62,6 +62,7 @@ pub const BONE_RIG_FORMATS: &[&str] = &[
     "optifine_entity",
     "optifine_part",
     "bedrock",
+    "bedrock_block",
     "bedrock_old",
     "skin",
 ];

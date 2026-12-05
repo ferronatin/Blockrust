@@ -77,7 +77,7 @@ pub fn tick(app: &mut BlockrustApp, ctx: &egui::Context) {
         .preview
         .get_or_insert_with(|| ControllerPreview::new(&list[i]));
     if let Some(state) = preview.step(&app.project, &list[i], &text, dt, &mut ui.molang) {
-        app.status = format!("Controller entered state \"{state}\"");
+        app.status = format!("O controlador entrou no estado \"{state}\"");
     }
     app.changed();
     ctx.request_repaint();
@@ -106,8 +106,8 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
             ui.set_width(230.0);
             ui.horizontal(|ui| {
-                ui.strong("Controller");
-                if ui.small_button("+ New").clicked() {
+                ui.strong("Controlador");
+                if ui.small_button("+ Novo").clicked() {
                     let base = app
                         .project
                         .extra
@@ -124,7 +124,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                     list.push(c);
                 }
                 if let Some(i) = selected_controller(app, &list)
-                    && ui.small_button("Delete").clicked()
+                    && ui.small_button("Apagar").clicked()
                 {
                     list.remove(i);
                     app.anim.controllers.selected = list.first().map(|c| c.uuid);
@@ -132,7 +132,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 }
             });
             if list.is_empty() {
-                ui.weak("No controllers yet. Click + New.");
+                ui.weak("Nenhum controlador. Clique em + Novo.");
                 return;
             }
             let current = selected_controller(app, &list).unwrap_or(0);
@@ -155,11 +155,11 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 });
             let c = &mut list[current];
             ui.horizontal(|ui| {
-                ui.label("Name");
+                ui.label("Nome");
                 ui.text_edit_singleline(&mut c.name);
             });
             ui.horizontal(|ui| {
-                ui.label("Initial");
+                ui.label("Inicial");
                 let initial_name = c.initial().map(|s| s.name.clone()).unwrap_or_default();
                 egui::ComboBox::from_id_salt("initial_state")
                     .selected_text(initial_name)
@@ -174,7 +174,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 let playing = app.anim.controllers.playing;
                 if ui
-                    .button(if playing { "Stop" } else { "Preview" })
+                    .button(if playing { "Parar" } else { "Pré-visualizar" })
                     .clicked()
                 {
                     app.anim.controllers.playing = !playing;
@@ -192,7 +192,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                     ui.monospace(format!("{:.1} s", p.state_time));
                 }
             });
-            ui.label("Variables for the preview:");
+            ui.label("Variáveis para a pré-visualização:");
             let mut text = placeholders(app);
             if ui
                 .add(
@@ -245,7 +245,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                         ui.vertical(|ui| {
                             ui.set_width(250.0);
                             state_card(ui, st, si, &animations, &state_names);
-                            if count > 1 && ui.small_button("Delete state").clicked() {
+                            if count > 1 && ui.small_button("Apagar estado").clicked() {
                                 remove = Some(si);
                             }
                         });
@@ -254,7 +254,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 if let Some(i) = remove {
                     list[current].states.remove(i);
                 }
-                if ui.button("+ State").clicked() {
+                if ui.button("+ Estado").clicked() {
                     let n = list[current].states.len();
                     list[current].states.push(State::new(&format!("state_{n}")));
                 }
@@ -280,10 +280,10 @@ fn state_card(
     states: &[(String, String)],
 ) {
     ui.horizontal(|ui| {
-        ui.label("State");
+        ui.label("Estado");
         ui.add(egui::TextEdit::singleline(&mut st.name).desired_width(190.0));
     });
-    ui.label(RichText::new("Animations").strong());
+    ui.label(RichText::new("Animações").strong());
     let mut remove = None;
     for (ai, a) in st.animations.iter_mut().enumerate() {
         ui.horizontal(|ui| {
@@ -315,7 +315,7 @@ fn state_card(
     if let Some(i) = remove {
         st.animations.remove(i);
     }
-    if ui.small_button("+ Animation").clicked() {
+    if ui.small_button("+ Animação").clicked() {
         let (id, name) = animations.first().cloned().unwrap_or_default();
         st.animations.push(StateAnimation {
             uuid: bb_core::new_uuid(),
@@ -324,7 +324,7 @@ fn state_card(
             blend_value: String::new(),
         });
     }
-    ui.label(RichText::new("Transitions").strong());
+    ui.label(RichText::new("Transições").strong());
     let mut remove = None;
     for (ti, t) in st.transitions.iter_mut().enumerate() {
         ui.horizontal(|ui| {
@@ -353,7 +353,7 @@ fn state_card(
     if let Some(i) = remove {
         st.transitions.remove(i);
     }
-    if ui.small_button("+ Transition").clicked() {
+    if ui.small_button("+ Transição").clicked() {
         let target = states
             .iter()
             .find(|(id, _)| *id != st.uuid.to_string())
@@ -365,17 +365,17 @@ fn state_card(
             condition: String::new(),
         });
     }
-    egui::CollapsingHeader::new("Scripts and blending")
+    egui::CollapsingHeader::new("Scripts e mesclagem")
         .id_salt(("state_more", si))
         .show(ui, |ui| {
-            ui.label("On entry");
+            ui.label("Ao entrar");
             ui.add(
                 egui::TextEdit::multiline(&mut st.on_entry)
                     .code_editor()
                     .desired_rows(2)
                     .desired_width(230.0),
             );
-            ui.label("On exit");
+            ui.label("Ao sair");
             ui.add(
                 egui::TextEdit::multiline(&mut st.on_exit)
                     .code_editor()
@@ -383,14 +383,14 @@ fn state_card(
                     .desired_width(230.0),
             );
             ui.horizontal(|ui| {
-                ui.label("Blend");
+                ui.label("Mesclagem");
                 ui.add(
                     egui::DragValue::new(&mut st.blend_transition)
                         .range(0.0..=10.0)
                         .speed(0.01)
                         .suffix(" s"),
                 );
-                ui.checkbox(&mut st.blend_via_shortest_path, "shortest path");
+                ui.checkbox(&mut st.blend_via_shortest_path, "caminho mais curto");
             });
         });
 }

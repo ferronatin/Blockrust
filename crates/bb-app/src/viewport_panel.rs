@@ -29,6 +29,8 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
     // --- tools first: they may claim the pointer ---
     let gizmo_owns_pointer = match app.mode {
         Mode::Paint => crate::paint::viewport_interact(app, ui, &response, rect),
+        // Display mode previews the slot transform; elements are not edited.
+        Mode::Display => false,
         _ => crate::gizmo::interact(app, ui, rect, &response),
     };
 
@@ -112,10 +114,23 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
         show_grid: app.show_grid,
         solid: app.solid_view,
         pose: app.anim.pose.clone(),
+        model_matrix: (app.mode == Mode::Display).then(|| display_matrix(app)),
     });
-    let viewport = app
-        .viewport
-        .get_or_insert_with(|| Viewport::new(device, queue));
+    let viewport = app.viewport.get_or_insert_with(|| {
+        let mut v = Viewport::new(device, queue);
+        // Blockbench's preview background (--color-dark with the checkerboard tone).
+        let lin = |c: f64| {
+            let c = c / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let _ = lin;
+        v.background = [20.0 / 255.0, 23.0 / 255.0, 27.0 / 255.0, 1.0];
+        v
+    });
     if app.synced_textures_revision != Some(app.textures_revision) {
         let dir = app
             .path
@@ -171,18 +186,108 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui, frame: &eframe::Frame) {
     );
     paint_vertices(app, ui, rect);
     paint_helpers(app, ui, rect);
-    if app.mode != Mode::Paint {
+    if matches!(app.mode, Mode::Edit | Mode::Animate) {
         crate::gizmo::paint(app, ui, rect);
     }
 
-    if app.project.elements.is_empty() {
-        ui.painter().text(
-            rect.center_bottom() - egui::vec2(0.0, 24.0),
-            egui::Align2::CENTER_BOTTOM,
-            "Ctrl+N adds a cube · drop a .bbmodel or .png here",
-            egui::FontId::proportional(14.0),
-            Color32::from_gray(140),
+    overlay(app, ui, rect);
+}
+
+/// Blockbench's viewport overlay: the buttons in the top right corner and
+/// the axis helper in the bottom right corner.
+fn overlay(app: &mut BlockrustApp, ui: &mut egui::Ui, rect: Rect) {
+    use crate::theme as t;
+    let mut x = rect.right() - 8.0;
+    for (icon, tip, action) in [
+        ("menu", "Ângulos de câmera", 2),
+        ("sort", "Alternar grade", 1),
+        ("image", "Fotografar modelo", 0),
+    ] {
+        let b = Rect::from_min_size(
+            egui::pos2(x - 32.0, rect.top() + 4.0),
+            egui::vec2(32.0, 32.0),
         );
+        let resp = ui.interact(b, ui.scope_id().with(("vp_btn", action)), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(b, 4.0, t::SELECTED);
+        }
+        t::paint_icon(
+            ui.painter(),
+            b,
+            icon,
+            22.0,
+            if resp.hovered() { t::LIGHT } else { t::TEXT },
+        );
+        let resp = resp.on_hover_text(tip);
+        if resp.clicked() {
+            match action {
+                0 => app.screenshot(),
+                1 => {
+                    app.show_grid = !app.show_grid;
+                    app.changed();
+                }
+                _ => {}
+            }
+        }
+        if action == 2 {
+            egui::Popup::menu(&resp).show(|ui| {
+                for (label, yaw, pitch) in [
+                    ("Frente", 180.0f32, 0.0f32),
+                    ("Trás", 0.0, 0.0),
+                    ("Esquerda", -90.0, 0.0),
+                    ("Direita", 90.0, 0.0),
+                    ("Topo", 180.0, 89.0),
+                    ("Base", 180.0, -89.0),
+                    ("Perspectiva", 225.0, 25.0),
+                ] {
+                    if ui.button(label).clicked() {
+                        app.camera.yaw = yaw.to_radians();
+                        app.camera.pitch = pitch.to_radians();
+                        app.changed();
+                    }
+                }
+                ui.separator();
+                if ui.button("Centralizar o campo visual na seleção").clicked() {
+                    app.frame_all();
+                }
+            });
+        }
+        x -= 34.0;
+    }
+    // Axis helper (X red, Y green, Z blue), like Blockbench's orbit gizmo.
+    let center = egui::pos2(rect.right() - 42.0, rect.bottom() - 52.0);
+    let view = app.camera.view();
+    let mut axes = [
+        (glam::Vec3::X, t::AXIS_X, "X"),
+        (glam::Vec3::Y, t::AXIS_Y, "Y"),
+        (glam::Vec3::Z, t::AXIS_Z, "Z"),
+        (-glam::Vec3::X, t::AXIS_X.gamma_multiply(0.6), ""),
+        (-glam::Vec3::Y, t::AXIS_Y.gamma_multiply(0.6), ""),
+        (-glam::Vec3::Z, t::AXIS_Z.gamma_multiply(0.6), ""),
+    ];
+    // Draw the far ones first.
+    axes.sort_by(|a, b| {
+        view.transform_vector3(a.0)
+            .z
+            .total_cmp(&view.transform_vector3(b.0).z)
+    });
+    for (dir, color, label) in axes {
+        let v = view.transform_vector3(dir);
+        let p = center + egui::vec2(v.x, -v.y) * 22.0;
+        if !label.is_empty() {
+            ui.painter()
+                .line_segment([center, p], egui::Stroke::new(2.0, color));
+            ui.painter().circle_filled(p, 9.0, color);
+            ui.painter().text(
+                p,
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(11.0),
+                Color32::from_rgb(0x10, 0x13, 0x16),
+            );
+        } else {
+            ui.painter().circle_filled(p, 9.0, color);
+        }
     }
 }
 
@@ -369,4 +474,19 @@ fn paint_helpers(app: &BlockrustApp, ui: &egui::Ui, rect: Rect) {
             egui::Stroke::new(1.0, color),
         );
     }
+}
+
+/// Display mode preview: the slot's rotation, translation and scale applied
+/// around the block center, like Blockbench's display preview.
+fn display_matrix(app: &BlockrustApp) -> glam::Mat4 {
+    let [r, tr, sc] = app.display_transform(&app.display_slot);
+    let center = glam::Vec3::splat(8.0);
+    let rot = bb_core::transform::rotation_quat(r);
+    glam::Mat4::from_translation(center + glam::Vec3::new(tr[0] as f32, tr[1] as f32, tr[2] as f32))
+        * glam::Mat4::from_scale_rotation_translation(
+            glam::Vec3::new(sc[0] as f32, sc[1] as f32, sc[2] as f32),
+            rot,
+            glam::Vec3::ZERO,
+        )
+        * glam::Mat4::from_translation(-center)
 }

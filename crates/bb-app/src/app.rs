@@ -13,14 +13,6 @@ use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use crate::gizmo::GizmoState;
 use crate::textures_panel::Thumbnails;
 
-/// Model formats offered in File > New, with Blockbench's ids and names.
-pub const NEW_FORMATS: &[(&str, &str)] = &[
-    ("java_block", "Java Block/Item"),
-    ("bedrock", "Bedrock Entity"),
-    ("modded_entity", "Modded Entity"),
-    ("free", "Generic Model"),
-];
-
 /// Blockbench's main modes (tabs in the top right).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -28,6 +20,8 @@ pub enum Mode {
     Edit,
     Paint,
     Animate,
+    /// Java block/item display settings (`display` mode).
+    Display,
 }
 
 /// Mesh edit mode: which mesh is being edited and what is selected in it.
@@ -54,6 +48,7 @@ pub enum Primitive {
 pub enum PendingAction {
     New(&'static str),
     Open(PathBuf),
+    CloseTab(usize),
     Quit,
 }
 
@@ -75,7 +70,6 @@ pub struct BlockrustApp {
     pub gizmo: GizmoState,
     pub mode: Mode,
     pub mesh_edit: Option<MeshEdit>,
-    pub show_uv_editor: bool,
     pub uv_view: crate::uv_panel::UvView,
     /// Texture chosen in the textures panel (used by the UV editor and painting).
     pub active_texture: Option<Uuid>,
@@ -92,11 +86,19 @@ pub struct BlockrustApp {
     /// program (e.g. the Blockrust MCP server) writes it.
     pub file_mtime: Option<std::time::SystemTime>,
     last_file_check: Option<std::time::Instant>,
+    /// Window chrome, tabs, menus and panels.
+    pub shell: crate::shell::ShellState,
+    /// Display mode: the slot being edited (`thirdperson_righthand`, ...).
+    pub display_slot: String,
+    /// Viewport area, for screenshots.
+    pub viewport_rect: Option<egui::Rect>,
+    screenshot_pending: bool,
+    screenshot_slot: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
 }
 
 impl BlockrustApp {
     pub fn new(cc: &eframe::CreationContext<'_>, file: Option<PathBuf>) -> Self {
-        apply_style(&cc.egui_ctx);
+        crate::theme::install(&cc.egui_ctx);
         let mut app = BlockrustApp {
             project: Project::new("java_block"),
             history: History::default(),
@@ -114,7 +116,6 @@ impl BlockrustApp {
             gizmo: GizmoState::default(),
             mode: Mode::Edit,
             mesh_edit: None,
-            show_uv_editor: true,
             uv_view: Default::default(),
             active_texture: None,
             paint: Default::default(),
@@ -127,8 +128,13 @@ impl BlockrustApp {
             frame_ms: 0.0,
             file_mtime: None,
             last_file_check: None,
+            shell: Default::default(),
+            display_slot: "thirdperson_righthand".into(),
+            viewport_rect: None,
+            screenshot_pending: false,
+            screenshot_slot: Default::default(),
         };
-        app.new_project("java_block");
+        app.project = Project::new("free");
         if let Some(file) = file {
             app.open_path(&file);
         }
@@ -176,14 +182,14 @@ impl BlockrustApp {
     pub fn undo(&mut self) {
         if let Some(label) = self.history.undo(&mut self.project) {
             self.after_history_jump();
-            self.set_status(format!("Undo: {label}"));
+            self.set_status(format!("Desfazer: {label}"));
         }
     }
 
     pub fn redo(&mut self) {
         if let Some(label) = self.history.redo(&mut self.project) {
             self.after_history_jump();
-            self.set_status(format!("Redo: {label}"));
+            self.set_status(format!("Refazer: {label}"));
         }
     }
 
@@ -212,6 +218,10 @@ impl BlockrustApp {
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
+        let java = self.project.meta.model_format == "java_block";
+        if (mode == Mode::Display && !java) || (mode == Mode::Animate && java) {
+            return;
+        }
         self.mode = mode;
         self.anim.playing = false;
         self.mesh_edit = None;
@@ -224,7 +234,7 @@ impl BlockrustApp {
     /// Tab: enters vertex editing for the selected mesh, or leaves it.
     pub fn toggle_mesh_edit(&mut self) {
         if self.mesh_edit.take().is_some() {
-            self.set_status("Left mesh edit mode");
+            self.set_status("Saiu do modo de edição de malha");
         } else if let [one] = self.selection.as_slice()
             && self
                 .project
@@ -239,7 +249,7 @@ impl BlockrustApp {
                 "Mesh edit mode: click vertices or faces, Shift+E extrudes, Tab leaves",
             );
         } else {
-            self.set_status("Select one mesh to edit its vertices (Tab)");
+            self.set_status("Selecione uma malha para editar os vértices (Tab)");
         }
         self.changed();
     }
@@ -303,7 +313,7 @@ impl BlockrustApp {
             });
         let Some((a, b)) = edge else {
             return self
-                .set_status("Loop cut: select the edge the new loop should cross (click an edge)");
+                .set_status("Corte em loop: selecione a aresta que o novo loop deve cruzar");
         };
         let new = self.history.edit(
             &mut self.project,
@@ -319,9 +329,9 @@ impl BlockrustApp {
             },
         );
         if new.is_empty() {
-            self.set_status("Loop cut needs quads on both sides of the edge");
+            self.set_status("O corte em loop precisa de quadriláteros dos dois lados da aresta");
         } else {
-            self.set_status(format!("Loop cut: {} new vertices", new.len()));
+            self.set_status(format!("Corte em loop: {} vértices novos", new.len()));
             if let Some(e) = &mut self.mesh_edit {
                 e.vertices = new;
                 e.faces.clear();
@@ -337,7 +347,7 @@ impl BlockrustApp {
             return;
         };
         let [a, b] = edit.vertices.as_slice() else {
-            return self.set_status("Knife: select exactly two vertices of the same face");
+            return self.set_status("Bisturi: selecione exatamente dois vértices da mesma face");
         };
         let (a, b) = (a.clone(), b.clone());
         let done = self.history.edit(
@@ -356,7 +366,7 @@ impl BlockrustApp {
             if let Some(e) = &mut self.mesh_edit {
                 e.edges = vec![(a, b)];
             }
-            self.set_status("Knife: face split in two");
+            self.set_status("Bisturi: face dividida em duas");
         } else {
             self.set_status(
                 "Knife: the two vertices must share a face and not already be connected",
@@ -408,7 +418,8 @@ impl BlockrustApp {
             return;
         };
         if edit.faces.is_empty() {
-            return self.set_status("Select faces to extrude (click a face in edit mode)");
+            return self
+                .set_status("Selecione faces para extrudar (clique numa face no modo de edição)");
         }
         let uv = self.project.resolution.width;
         let moved = self.history.edit(
@@ -432,7 +443,7 @@ impl BlockrustApp {
         for f in moved {
             self.select_face(f, true);
         }
-        self.set_status("Extruded 1 unit: drag the gizmo to adjust");
+        self.set_status("Extrudado 1 unidade: arraste o gizmo para ajustar");
         self.changed();
     }
 
@@ -760,11 +771,19 @@ impl BlockrustApp {
             .and_then(|p| p.parent().map(Path::to_path_buf))
     }
 
+    /// New projects and files open in their own tab, so only closing
+    /// a tab or quitting can lose unsaved work.
     pub fn request(&mut self, action: PendingAction) {
-        if self.history.is_dirty() {
-            self.pending = Some(action);
-        } else {
-            self.run(action);
+        match action {
+            PendingAction::Quit => match self.first_dirty_tab() {
+                Some(i) => {
+                    self.activate_tab(i);
+                    self.pending = Some(PendingAction::Quit);
+                }
+                None => self.allow_close = true,
+            },
+            PendingAction::CloseTab(i) => self.close_tab(i),
+            other => self.run(other),
         }
     }
 
@@ -772,11 +791,13 @@ impl BlockrustApp {
         match action {
             PendingAction::New(format) => self.new_project(format),
             PendingAction::Open(path) => self.open_path(&path),
+            PendingAction::CloseTab(i) => self.force_close_tab(i),
             PendingAction::Quit => self.allow_close = true,
         }
     }
 
     pub fn new_project(&mut self, format: &str) {
+        self.begin_project_tab();
         self.project = Project::new(format);
         self.path = None;
         self.reset_after_load();
@@ -784,11 +805,10 @@ impl BlockrustApp {
         if format == "java_block" {
             self.camera.target = glam::Vec3::new(8.0, 8.0, 8.0);
         }
-        let name = NEW_FORMATS
-            .iter()
-            .find(|(id, _)| *id == format)
-            .map_or(format, |f| f.1);
-        self.set_status(format!("New {name} project"));
+        self.set_status(format!(
+            "Novo projeto: {}",
+            crate::shell::format_name(format)
+        ));
     }
 
     pub fn open_dialog(&mut self) {
@@ -815,6 +835,10 @@ impl BlockrustApp {
             && !text.contains("minecraft:geometry")
             && !text.contains("\"geometry.")
         {
+            if !self.on_project_tab() {
+                self.set_status("Abra um modelo antes de importar animações");
+                return;
+            }
             if text.contains("\"animation_controllers\"") {
                 self.import_controllers_text(&text, path);
                 return;
@@ -845,20 +869,32 @@ impl BlockrustApp {
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_default();
                 }
+                // Already open? Switch to that tab.
+                if !is_json
+                    && let Some(i) = (0..self.shell.tabs.len())
+                        .find(|i| self.tab_path(*i).as_deref() == Some(path))
+                {
+                    self.activate_tab(i);
+                    return;
+                }
+                self.begin_project_tab();
                 self.project = project;
                 // Imported JSON is not a project file: Save asks for a .bbmodel.
                 self.path = (!is_json).then(|| path.to_path_buf());
                 self.file_mtime = file_mtime(path);
                 self.reset_after_load();
                 self.frame_all();
+                if !is_json {
+                    self.note_recent(path);
+                }
                 self.set_status(format!(
-                    "Opened {} ({} elements) in {:.1} ms",
+                    "Aberto {} ({} elementos) em {:.1} ms",
                     path.display(),
                     self.project.elements.len(),
                     start.elapsed().as_secs_f64() * 1000.0
                 ));
             }
-            Err(e) => self.set_status(format!("Could not open {}: {e}", path.display())),
+            Err(e) => self.set_status(format!("Não foi possível abrir {}: {e}", path.display())),
         }
     }
 
@@ -882,9 +918,12 @@ impl BlockrustApp {
                 }
                 self.set_mode(Mode::Animate);
                 self.changed();
-                self.set_status(format!("Imported {n} animation(s) from {}", path.display()));
+                self.set_status(format!(
+                    "{n} animação(ões) importada(s) de {}",
+                    path.display()
+                ));
             }
-            Err(e) => self.set_status(format!("Could not import {}: {e}", path.display())),
+            Err(e) => self.set_status(format!("Não foi possível importar {}: {e}", path.display())),
         }
     }
 
@@ -911,7 +950,7 @@ impl BlockrustApp {
                     path.display()
                 ));
             }
-            Err(e) => self.set_status(format!("Could not import {}: {e}", path.display())),
+            Err(e) => self.set_status(format!("Não foi possível importar {}: {e}", path.display())),
         }
     }
 
@@ -949,7 +988,7 @@ impl BlockrustApp {
         if self.history.is_dirty() {
             self.file_mtime = mtime;
             self.set_status(
-                "The file changed on disk; you have unsaved edits, so it was not reloaded",
+                "O arquivo mudou no disco, mas há alterações não salvas: não foi recarregado",
             );
             return;
         }
@@ -969,7 +1008,10 @@ impl BlockrustApp {
                     self.set_mode(mode);
                 }
                 self.file_mtime = mtime;
-                self.set_status(format!("Reloaded {} (changed on disk)", path.display()));
+                self.set_status(format!(
+                    "{} recarregado (alterado no disco)",
+                    path.display()
+                ));
             }
             Err(_) => {
                 // Probably caught mid-write: try again next second.
@@ -1031,6 +1073,28 @@ impl BlockrustApp {
                 "animation_controllers.json",
                 bb_core::controller::compile(&bb_core::controller::load(&self.project)),
             ),
+            "obj" => {
+                let name = if self.project.name.is_empty() {
+                    "model".to_owned()
+                } else {
+                    self.project.name.clone()
+                };
+                let mut dialog = rfd::FileDialog::new()
+                    .add_filter("Wavefront OBJ", &["obj"])
+                    .set_file_name(format!("{name}.obj"));
+                if let Some(dir) = self.project_dir() {
+                    dialog = dialog.set_directory(dir);
+                }
+                if let Some(path) = dialog.save_file() {
+                    match bb_mcp::obj::export(&self.project, &path, self.anim.pose.as_ref()) {
+                        Ok(files) => self.set_status(format!("Exportado: {}", files.join(", "))),
+                        Err(e) => {
+                            self.set_status(format!("Erro ao exportar {}: {e}", path.display()))
+                        }
+                    }
+                }
+                return;
+            }
             _ => return,
         };
         let name = if self.project.name.is_empty() {
@@ -1046,8 +1110,10 @@ impl BlockrustApp {
         }
         if let Some(path) = dialog.save_file() {
             match std::fs::write(&path, text) {
-                Ok(()) => self.set_status(format!("Exported {}", path.display())),
-                Err(e) => self.set_status(format!("Could not export {}: {e}", path.display())),
+                Ok(()) => self.set_status(format!("Exportado: {}", path.display())),
+                Err(e) => {
+                    self.set_status(format!("Não foi possível exportar {}: {e}", path.display()))
+                }
             }
         }
     }
@@ -1089,9 +1155,10 @@ impl BlockrustApp {
                 self.path = Some(path.to_path_buf());
                 self.file_mtime = file_mtime(path);
                 self.history.mark_saved();
-                self.set_status(format!("Saved {}", path.display()));
+                self.note_recent(path);
+                self.set_status(format!("Salvo em {}", path.display()));
             }
-            Err(e) => self.set_status(format!("Could not save {}: {e}", path.display())),
+            Err(e) => self.set_status(format!("Não foi possível salvar {}: {e}", path.display())),
         }
     }
 
@@ -1108,7 +1175,9 @@ impl BlockrustApp {
         use base64::Engine;
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) => return self.set_status(format!("Could not read {}: {e}", path.display())),
+            Err(e) => {
+                return self.set_status(format!("Não foi possível ler {}: {e}", path.display()));
+            }
         };
         let Ok(img) = image::load_from_memory(&bytes) else {
             return self.set_status(format!("{} is not a valid image", path.display()));
@@ -1155,7 +1224,7 @@ impl BlockrustApp {
             },
         );
         self.textures_changed();
-        self.set_status(format!("Imported texture {}", path.display()));
+        self.set_status(format!("Textura importada: {}", path.display()));
     }
 
     /// Creates a transparent texture of the project's texture size.
@@ -1183,7 +1252,7 @@ impl BlockrustApp {
         );
         self.active_texture = Some(tid);
         self.textures_changed();
-        self.set_status("Created a blank texture: apply it to cubes, then paint");
+        self.set_status("Textura em branco criada: aplique nos cubos e pinte");
     }
 
     pub fn apply_texture_to_selection(&mut self, texture: Uuid) {
@@ -1248,14 +1317,113 @@ impl BlockrustApp {
     // ------------------------------------------------------------------ UI --
 
     fn title(&self) -> String {
+        if !self.on_project_tab() {
+            return "Blockrust".into();
+        }
         let name = self
             .path
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("{} (unsaved)", self.project.name));
+            .unwrap_or_else(|| self.project.name.clone());
         let dirty = if self.history.is_dirty() { "*" } else { "" };
         format!("{name}{dirty} - Blockrust")
+    }
+
+    fn tab_path(&self, index: usize) -> Option<PathBuf> {
+        match self.shell.tabs.get(index) {
+            Some(crate::shell::Tab::Project(None)) => self.path.clone(),
+            Some(crate::shell::Tab::Project(Some(s))) => s.path.clone(),
+            _ => None,
+        }
+    }
+
+    pub fn rename_node(&mut self, id: Uuid, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if self.project.group(id).is_some() {
+            self.history
+                .edit(&mut self.project, "Rename", Aspects::groups([id]), |p| {
+                    if let Some(g) = p.group_mut(id) {
+                        g.name = name.to_owned();
+                    }
+                    ((), Aspects::default())
+                });
+        } else {
+            self.history
+                .edit(&mut self.project, "Rename", Aspects::elements([id]), |p| {
+                    match p.element_mut(id) {
+                        Some(Element::Cube(c)) => c.name = name.to_owned(),
+                        Some(Element::Mesh(m)) => m.name = name.to_owned(),
+                        Some(Element::Other(o)) => {
+                            o.name = name.to_owned();
+                            o.data.insert("name".into(), serde_json::json!(name));
+                        }
+                        None => {}
+                    }
+                    ((), Aspects::default())
+                });
+        }
+        self.changed();
+    }
+
+    /// "Fotografar modelo": saves a PNG of the viewport.
+    pub fn screenshot(&mut self) {
+        self.screenshot_pending = true;
+    }
+
+    fn handle_screenshot(&mut self, ctx: &egui::Context) {
+        if self.screenshot_pending {
+            self.screenshot_pending = false;
+            let slot = self.screenshot_slot.clone();
+            let repaint = ctx.clone();
+            ctx.request_screenshot(move |image| {
+                if let Ok(mut s) = slot.lock() {
+                    *s = Some(image);
+                }
+                repaint.request_repaint();
+            });
+        }
+        let image = self.screenshot_slot.lock().ok().and_then(|mut s| s.take());
+        let (Some(image), Some(rect)) = (image, self.viewport_rect) else {
+            return;
+        };
+        let ppp = ctx.pixels_per_point();
+        let [w, h] = image.resolution();
+        let x0 = ((rect.left() * ppp) as usize).min(w);
+        let y0 = ((rect.top() * ppp) as usize).min(h);
+        let x1 = ((rect.right() * ppp) as usize).min(w);
+        let y1 = ((rect.bottom() * ppp) as usize).min(h);
+        let mut out = image::RgbaImage::new((x1 - x0) as u32, (y1 - y0) as u32);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let c = image.pixels()[y * w + x];
+                out.put_pixel(
+                    (x - x0) as u32,
+                    (y - y0) as u32,
+                    image::Rgba([c.r(), c.g(), c.b(), 255]),
+                );
+            }
+        }
+        let name = if self.project.name.is_empty() {
+            "screenshot".to_owned()
+        } else {
+            self.project.name.clone()
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("PNG", &["png"])
+            .set_file_name(format!("{name}.png"));
+        if let Some(dir) = self.project_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
+            match out.save(&path) {
+                Ok(()) => self.set_status(format!("Captura salva em {}", path.display())),
+                Err(e) => self.set_status(format!("Erro ao salvar {}: {e}", path.display())),
+            }
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -1280,6 +1448,19 @@ impl BlockrustApp {
         if shortcut(cmd, Key::O) {
             self.open_dialog();
         }
+        if shortcut(cmd, Key::W) && self.on_project_tab() {
+            self.close_tab(self.shell.active_tab);
+        }
+        if shortcut(cmd, Key::Tab) {
+            let n = self.shell.tabs.len();
+            self.activate_tab((self.shell.active_tab + 1) % n);
+        }
+        if shortcut(cmd, Key::B) {
+            self.shell.sidebars = !self.shell.sidebars;
+        }
+        if !self.on_project_tab() {
+            return;
+        }
         if shortcut(cmd, Key::N) {
             self.add_cube();
         }
@@ -1288,6 +1469,9 @@ impl BlockrustApp {
         }
         if text_focus {
             return;
+        }
+        if shortcut(Modifiers::NONE, Key::F2) && self.selection.len() == 1 {
+            self.shell.rename = self.selection.first().copied();
         }
         if self.mode == Mode::Paint {
             crate::paint::shortcuts(self, ctx);
@@ -1369,317 +1553,77 @@ impl BlockrustApp {
                 .map(str::to_ascii_lowercase)
                 .as_deref()
             {
-                Some("bbmodel") => self.request(PendingAction::Open(path)),
+                Some("bbmodel") | Some("json") => self.request(PendingAction::Open(path)),
                 Some("png") => self.import_texture(&path),
-                _ => self.set_status(format!("Unsupported file: {}", path.display())),
+                _ => self.set_status(format!("Arquivo não suportado: {}", path.display())),
             }
         }
-    }
-
-    fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                ui.menu_button("New", |ui| {
-                    for (id, name) in NEW_FORMATS {
-                        if ui.button(*name).clicked() {
-                            self.request(PendingAction::New(id));
-                            ui.close();
-                        }
-                    }
-                });
-                if ui
-                    .add(egui::Button::new("Open…").shortcut_text("Ctrl+O"))
-                    .clicked()
-                {
-                    ui.close();
-                    self.open_dialog();
-                }
-                ui.separator();
-                if ui
-                    .add(egui::Button::new("Save").shortcut_text("Ctrl+S"))
-                    .clicked()
-                {
-                    ui.close();
-                    self.save();
-                }
-                if ui
-                    .add(egui::Button::new("Save As…").shortcut_text("Ctrl+Shift+S"))
-                    .clicked()
-                {
-                    ui.close();
-                    self.save_as();
-                }
-                ui.separator();
-                ui.menu_button("Export", |ui| {
-                    if ui.button("Java Block/Item (.json)…").clicked() {
-                        ui.close();
-                        self.export("java");
-                    }
-                    if ui.button("Bedrock Geometry (.geo.json)…").clicked() {
-                        ui.close();
-                        self.export("bedrock");
-                    }
-                    if ui
-                        .add_enabled(!self.project.animations.is_empty(), egui::Button::new("Bedrock Animations (.animation.json)…"))
-                        .clicked()
-                    {
-                        ui.close();
-                        self.export("bedrock_animation");
-                    }
-                    if ui
-                        .add_enabled(
-                            !bb_core::controller::load(&self.project).is_empty(),
-                            egui::Button::new("Bedrock Animation Controllers (.json)…"),
-                        )
-                        .clicked()
-                    {
-                        ui.close();
-                        self.export("bedrock_controllers");
-                    }
-                });
-                if ui.button("Import Animations / Controllers…").clicked() {
-                    ui.close();
-                    self.import_animation_dialog();
-                }
-                if ui.button("Import Texture…").clicked() {
-                    ui.close();
-                    self.import_texture_dialog();
-                }
-                ui.separator();
-                if ui.button("Quit").clicked() {
-                    ui.close();
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            ui.menu_button("Edit", |ui| {
-                let undo = match self.history.undo_label() {
-                    Some(l) => format!("Undo {l}"),
-                    None => "Undo".into(),
-                };
-                if ui
-                    .add_enabled(
-                        self.history.can_undo(),
-                        egui::Button::new(undo).shortcut_text("Ctrl+Z"),
-                    )
-                    .clicked()
-                {
-                    self.undo();
-                    ui.close();
-                }
-                let redo = match self.history.redo_label() {
-                    Some(l) => format!("Redo {l}"),
-                    None => "Redo".into(),
-                };
-                if ui
-                    .add_enabled(
-                        self.history.can_redo(),
-                        egui::Button::new(redo).shortcut_text("Ctrl+Y"),
-                    )
-                    .clicked()
-                {
-                    self.redo();
-                    ui.close();
-                }
-                ui.separator();
-                if ui
-                    .add(egui::Button::new("Add Cube").shortcut_text("Ctrl+N"))
-                    .clicked()
-                {
-                    self.add_cube();
-                    ui.close();
-                }
-                if ui
-                    .add(egui::Button::new("Add Group").shortcut_text("Ctrl+G"))
-                    .clicked()
-                {
-                    self.add_group();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(self.project.is_bone_rig(), egui::Button::new("Add Null Object (IK)"))
-                    .on_hover_text("A helper whose animated position drives an IK chain")
-                    .clicked()
-                {
-                    self.add_null_object();
-                    ui.close();
-                }
-                let has_selection = !self.selection.is_empty();
-                if ui
-                    .add_enabled(
-                        has_selection,
-                        egui::Button::new("Duplicate").shortcut_text("Ctrl+D"),
-                    )
-                    .clicked()
-                {
-                    self.duplicate_selection();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(
-                        has_selection,
-                        egui::Button::new("Delete").shortcut_text("Del"),
-                    )
-                    .clicked()
-                {
-                    self.delete_selection();
-                    ui.close();
-                }
-                ui.separator();
-                if ui
-                    .add(egui::Button::new("Select All").shortcut_text("Ctrl+A"))
-                    .clicked()
-                {
-                    self.select_all();
-                    ui.close();
-                }
-            });
-            ui.menu_button("Mesh", |ui| {
-                ui.menu_button("Add Mesh", |ui| {
-                    for (label, prim) in [("Cube", Primitive::Cube), ("Plane", Primitive::Plane), ("Cylinder", Primitive::Cylinder), ("Sphere (low-poly)", Primitive::Sphere), ("Cone", Primitive::Cone)] {
-                        if ui.button(label).clicked() {
-                            self.add_mesh(prim);
-                            ui.close();
-                        }
-                    }
-                });
-                let can_edit = self.mesh_edit.is_some()
-                    || matches!(self.selection.as_slice(), [one] if self.project.element(*one).is_some_and(|e| e.as_mesh().is_some()));
-                let label = if self.mesh_edit.is_some() { "Leave Edit Mode" } else { "Edit Vertices" };
-                if ui.add_enabled(can_edit, egui::Button::new(label).shortcut_text("Tab")).clicked() {
-                    self.toggle_mesh_edit();
-                    ui.close();
-                }
-                let editing = self.mesh_edit.is_some();
-                if ui.add_enabled(editing, egui::Button::new("Extrude Faces").shortcut_text("Shift+E")).clicked() {
-                    self.extrude_selected_faces();
-                    ui.close();
-                }
-                                if ui
-                    .add_enabled(editing, egui::Button::new("Loop Cut").shortcut_text("Ctrl+R"))
-                    .clicked()
-                {
-                    self.loop_cut_selected();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(editing, egui::Button::new("Knife (connect 2 vertices)").shortcut_text("K"))
-                    .clicked()
-                {
-                    self.knife_selected();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(editing, egui::Button::new("Delete Selection").shortcut_text("Del")).clicked() {
-                    self.delete_mesh_selection();
-                    ui.close();
-                }
-                if ui.add_enabled(editing, egui::Button::new("Select All").shortcut_text("Ctrl+A")).clicked() {
-                    self.select_all_vertices();
-                    ui.close();
-                }
-            });
-            ui.menu_button("View", |ui| {
-                ui.checkbox(&mut self.show_uv_editor, "UV Editor");
-                if ui.checkbox(&mut self.show_grid, "Grid").changed() {
-                    self.changed();
-                }
-                if ui
-                    .checkbox(&mut self.solid_view, "Solid (no textures)")
-                    .changed()
-                {
-                    self.changed();
-                }
-                if ui
-                    .add(egui::Button::new("Fit to View").shortcut_text("F"))
-                    .clicked()
-                {
-                    self.frame_all();
-                    ui.close();
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (mode, label) in [(Mode::Animate, "Animate"), (Mode::Paint, "Paint"), (Mode::Edit, "Edit")] {
-                    if ui.selectable_label(self.mode == mode, label).clicked() && self.mode != mode {
-                        self.set_mode(mode);
-                    }
-                }
-                ui.separator();
-                if self.mode != Mode::Paint {
-                    for tool in [crate::gizmo::Tool::Rotate, crate::gizmo::Tool::Resize, crate::gizmo::Tool::Move] {
-                        let name = tool.label().split(' ').next().unwrap_or_default();
-                        if ui.selectable_label(self.gizmo.tool == tool, name).on_hover_text(tool.label()).clicked() {
-                            self.gizmo.tool = tool;
-                        }
-                    }
-                    if self.mesh_edit.is_some() {
-                        ui.separator();
-                        ui.colored_label(egui::Color32::from_rgb(0xff, 0x9e, 0x33), "Mesh edit");
-                    }
-                }
-            });
-            ui.menu_button("Help", |ui| {
-                ui.label(format!("Blockrust {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A Rust port of Blockbench (GPL-3.0).");
-                ui.hyperlink_to("Source code", "https://github.com/ferronatin/Blockrust");
-                ui.hyperlink_to("Blockbench", "https://github.com/JannisX11/blockbench");
-            });
-        });
-    }
-
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(&self.status);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(format!("{:.2} ms/frame", self.frame_ms));
-                ui.separator();
-                ui.weak(format!(
-                    "{} elements · {} groups · {} textures · {} selected",
-                    self.project.elements.len(),
-                    self.project.groups.len(),
-                    self.project.textures.len(),
-                    self.selection.len()
-                ));
-                ui.separator();
-                ui.weak(&self.project.meta.model_format);
-            });
-        });
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(action) = self.pending.clone() else {
             return;
         };
-        let mut choice = None;
-        egui::Modal::new(egui::Id::unique("unsaved_changes")).show(ctx, |ui| {
-            ui.set_width(320.0);
-            ui.heading("Unsaved changes");
-            ui.label("The current project has unsaved changes. Save them first?");
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
-                    choice = Some(0);
-                }
-                if ui.button("Discard").clicked() {
-                    choice = Some(1);
-                }
-                if ui.button("Cancel").clicked() {
-                    choice = Some(2);
-                }
-            });
-        });
-        match choice {
-            Some(0) => {
+        let name = if self.path.is_some() {
+            self.path
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        } else {
+            self.project.name.clone()
+        };
+        let choice = crate::shell::dialog(
+            ctx,
+            "unsaved_changes",
+            "Alterações não salvas",
+            420.0,
+            |ui| {
+                ui.label(format!("Deseja salvar as alterações em \"{name}\"?"));
+                ui.add_space(12.0);
+                let mut choice = None;
+                ui.horizontal(|ui| {
+                    if crate::shell::button(ui, "Salvar", true).clicked() {
+                        choice = Some(0);
+                    }
+                    if crate::shell::button(ui, "Descartar", false).clicked() {
+                        choice = Some(1);
+                    }
+                    if crate::shell::button(ui, "Cancelar", false).clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    {
+                        choice = Some(2);
+                    }
+                });
+                choice
+            },
+        )
+        .flatten();
+        match (choice, action) {
+            (Some(0), PendingAction::CloseTab(i)) => {
                 self.save();
                 self.pending = None;
                 if !self.history.is_dirty() {
-                    self.run(action);
+                    self.force_close_tab(i);
                 }
             }
-            Some(1) => {
+            (Some(1), PendingAction::CloseTab(i)) => {
                 self.pending = None;
-                self.run(action);
+                self.force_close_tab(i);
             }
-            Some(2) => self.pending = None,
+            (Some(0), PendingAction::Quit) => {
+                self.save();
+                self.pending = None;
+                if !self.history.is_dirty() {
+                    self.history.mark_saved();
+                    self.request(PendingAction::Quit);
+                }
+            }
+            (Some(1), PendingAction::Quit) => {
+                self.pending = None;
+                self.allow_close = true;
+            }
+            (Some(2), _) => self.pending = None,
             _ => {}
         }
         if self.allow_close {
@@ -1690,64 +1634,107 @@ impl BlockrustApp {
 
 impl eframe::App for BlockrustApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        use crate::theme as t;
         let ctx = ui.ctx().clone();
         let start = std::time::Instant::now();
 
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
-            && self.history.is_dirty()
+            && self.first_dirty_tab().is_some()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(PendingAction::Quit);
+            self.request(PendingAction::Quit);
         }
 
         self.handle_dropped_files(&ctx);
-        self.reload_if_changed(&ctx);
+        if self.on_project_tab() {
+            self.reload_if_changed(&ctx);
+        }
         self.shortcuts(&ctx);
+        self.handle_screenshot(&ctx);
 
-        egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
-        if self.mode == Mode::Animate {
-            crate::anim_panel::tick(self, &ctx);
-            crate::controller_panel::tick(self, &ctx);
-            egui::Panel::bottom("timeline")
-                .resizable(true)
-                .default_size(230.0)
+        let bar = |color| egui::Frame::new().fill(color);
+        egui::Panel::top("title_bar")
+            .exact_size(t::MENU_BAR_HEIGHT)
+            .frame(bar(t::DARK))
+            .show(ui, |ui| crate::shell::title_bar(self, ui));
+        egui::Panel::top("tab_bar")
+            .exact_size(t::TAB_BAR_HEIGHT)
+            .frame(bar(t::DARK))
+            .show(ui, |ui| crate::shell::tab_bar(self, ui));
+
+        if !self.on_project_tab() {
+            egui::CentralPanel::default()
+                .frame(bar(t::UI))
+                .show(ui, |ui| crate::start_screen::show(self, ui));
+        } else {
+            if self.mode == Mode::Animate {
+                crate::anim_panel::tick(self, &ctx);
+                crate::controller_panel::tick(self, &ctx);
+            }
+            if self.shell.sidebars {
+                egui::Panel::left("left_bar")
+                    .resizable(true)
+                    .default_size(t::LEFT_BAR_WIDTH)
+                    .size_range(220.0..=700.0)
+                    .frame(bar(t::UI).inner_margin(egui::Margin {
+                        left: 2,
+                        ..Default::default()
+                    }))
+                    .show(ui, |ui| {
+                        let panels = crate::shell::left_panels(self.mode);
+                        crate::shell::sidebar(self, ui, &panels);
+                    });
+            }
+            egui::Panel::top("tool_bar")
+                .exact_size(t::TOOLBAR_HEIGHT)
+                .frame(bar(t::UI))
+                .show(ui, |ui| crate::shell::tool_bar(self, ui));
+            if self.shell.sidebars {
+                egui::Panel::right("right_bar")
+                    .resizable(true)
+                    .default_size(t::RIGHT_BAR_WIDTH)
+                    .size_range(220.0..=700.0)
+                    .frame(bar(t::UI).inner_margin(egui::Margin {
+                        right: 2,
+                        ..Default::default()
+                    }))
+                    .show(ui, |ui| {
+                        let panels = crate::shell::right_panels(self.mode);
+                        crate::shell::sidebar(self, ui, &panels);
+                    });
+            }
+            egui::Panel::bottom("status_bar")
+                .exact_size(t::STATUS_BAR_HEIGHT)
+                .frame(bar(t::UI))
+                .show(ui, |ui| crate::shell::status_bar(self, ui));
+            if self.mode == Mode::Animate {
+                egui::Panel::bottom("timeline")
+                    .resizable(true)
+                    .default_size(260.0)
+                    .size_range(120.0..=700.0)
+                    .frame(bar(t::UI))
+                    .show(ui, |ui| {
+                        let def = crate::shell::PanelDef {
+                            ids: &["timeline"],
+                            height: None,
+                        };
+                        crate::shell::sidebar(self, ui, std::slice::from_ref(&def));
+                    });
+            }
+            egui::CentralPanel::default()
+                .frame(bar(t::UI))
                 .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .show(ui, |ui| crate::anim_panel::timeline(self, ui));
+                    let rect = ui.max_rect();
+                    self.viewport_rect = Some(rect);
+                    ui.painter().rect_filled(rect, 6.0, t::DARK);
+                    crate::viewport_panel::show(self, ui, frame);
                 });
         }
-        if self.show_uv_editor && self.mode != Mode::Animate {
-            egui::Panel::bottom("uv_editor")
-                .resizable(true)
-                .default_size(if self.mode == Mode::Paint {
-                    380.0
-                } else {
-                    260.0
-                })
-                .show(ui, |ui| crate::uv_panel::show(self, ui));
-        }
-        egui::Panel::left("outliner")
-            .resizable(true)
-            .default_size(250.0)
-            .show(ui, |ui| crate::outliner_panel::show(self, ui));
-        egui::Panel::right("properties")
-            .resizable(true)
-            .default_size(280.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    match self.mode {
-                        Mode::Paint => crate::paint::layers_panel(self, ui),
-                        Mode::Animate => crate::anim_panel::properties(self, ui),
-                        Mode::Edit => crate::properties_panel::show(self, ui),
-                    }
-                    ui.add_space(12.0);
-                    crate::textures_panel::show(self, ui);
-                });
-            });
-        egui::CentralPanel::no_frame().show(ui, |ui| crate::viewport_panel::show(self, ui, frame));
 
+        crate::shell::popups(self, &ctx);
+        crate::shell::dialogs(self, &ctx);
+        crate::shell::window_resize_edges(&ctx);
         crate::paint::end_stroke_if_released(self, &ctx);
         self.confirm_dialog(&ctx);
         self.finish_idle_edit(&ctx);
@@ -1758,19 +1745,4 @@ impl eframe::App for BlockrustApp {
 
 fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
-
-fn apply_style(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
-        // Blockbench's accent blue.
-        let accent = egui::Color32::from_rgb(0x3e, 0x90, 0xff);
-        style.visuals.selection.bg_fill = accent.linear_multiply(0.6);
-        style.visuals.selection.stroke = egui::Stroke::new(1.0, accent);
-        style.visuals.hyperlink_color = accent;
-        style.visuals.panel_fill = egui::Color32::from_rgb(0x21, 0x25, 0x2b);
-        style.visuals.window_fill = egui::Color32::from_rgb(0x28, 0x2c, 0x34);
-        style.visuals.extreme_bg_color = egui::Color32::from_rgb(0x17, 0x19, 0x1d);
-        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    });
 }

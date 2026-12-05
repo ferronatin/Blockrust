@@ -100,35 +100,47 @@ pub fn active_texture(app: &BlockrustApp) -> Option<&Texture> {
         .or_else(|| app.project.textures.first())
 }
 
+/// The UV editor / 2D paint view without its header (the panel draws it).
+pub fn show_body(app: &mut BlockrustApp, ui: &mut egui::Ui) {
+    show_inner(app, ui, false);
+}
+
+#[allow(dead_code)]
 pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
+    show_inner(app, ui, true);
+}
+
+fn show_inner(app: &mut BlockrustApp, ui: &mut egui::Ui, header: bool) {
     let texture = active_texture(app).cloned();
     let (uv_w, uv_h) = app.project.uv_size(texture.as_ref());
     let element = active_element(app).cloned();
 
-    ui.horizontal(|ui| {
-        ui.strong(if app.mode == Mode::Paint {
-            "Texture"
-        } else {
-            "UV Editor"
-        });
-        if let Some(t) = &texture {
-            ui.weak(&t.name);
-        }
-        ui.weak(format!("{uv_w} × {uv_h}"));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Fit").clicked() {
-                app.uv_view.zoom = 1.0;
-                app.uv_view.pan = Vec2::ZERO;
+    if header {
+        ui.horizontal(|ui| {
+            ui.strong(if app.mode == Mode::Paint {
+                "Texture"
+            } else {
+                "UV Editor"
+            });
+            if let Some(t) = &texture {
+                ui.weak(&t.name);
             }
-            if app.mode == Mode::Paint {
-                crate::paint::toolbar(app, ui);
-            }
+            ui.weak(format!("{uv_w} × {uv_h}"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Fit").clicked() {
+                    app.uv_view.zoom = 1.0;
+                    app.uv_view.pan = Vec2::ZERO;
+                }
+                if app.mode == Mode::Paint {
+                    crate::paint::toolbar(app, ui);
+                }
+            });
         });
-    });
+    }
 
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(0x17, 0x19, 0x1d));
+    painter.rect_filled(rect, 0.0, crate::theme::BACK);
     if app.uv_view.zoom <= 0.0 {
         app.uv_view.zoom = 1.0;
     }
@@ -215,7 +227,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         painter.text(
             rect.center_bottom() - Vec2::new(0.0, 12.0),
             egui::Align2::CENTER_BOTTOM,
-            "Select a cube or mesh to edit its UVs",
+            "Selecione um cubo ou malha para editar a UV",
             egui::FontId::proportional(12.0),
             Color32::from_gray(140),
         );

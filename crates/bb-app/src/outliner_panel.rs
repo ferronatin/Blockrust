@@ -22,31 +22,10 @@ enum Action {
     Move(Uuid, Drop),
 }
 
-const ROW_HEIGHT: f32 = 22.0;
-const INDENT: f32 = 16.0;
+const ROW_HEIGHT: f32 = 30.0;
+const INDENT: f32 = 20.0;
 
 pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.heading("Outliner");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .small_button("+ Group")
-                .on_hover_text("Add Group (Ctrl+G)")
-                .clicked()
-            {
-                app.add_group();
-            }
-            if ui
-                .small_button("+ Cube")
-                .on_hover_text("Add Cube (Ctrl+N)")
-                .clicked()
-            {
-                app.add_cube();
-            }
-        });
-    });
-    ui.separator();
-
     let tree = app.project.outliner.clone();
     let mut actions = Vec::new();
     egui::ScrollArea::vertical()
@@ -135,19 +114,20 @@ fn rows(
             Sense::click_and_drag(),
         );
         let painter = ui.painter_at(rect);
-        let visuals = ui.visuals();
         if selected {
-            painter.rect_filled(rect, 2.0, visuals.selection.bg_fill);
+            painter.rect_filled(rect, 0.0, crate::theme::SELECTED);
         } else if response.hovered() {
-            painter.rect_filled(rect, 2.0, visuals.widgets.hovered.weak_bg_fill);
+            painter.rect_filled(rect, 0.0, crate::theme::ELEVATED);
         }
 
         let mut x = rect.left() + 4.0 + depth as f32 * INDENT;
         let cy = rect.center().y;
-        let text_color = if visible {
-            visuals.text_color()
+        let text_color = if !visible {
+            crate::theme::SUBTLE
+        } else if selected {
+            crate::theme::LIGHT
         } else {
-            visuals.weak_text_color()
+            crate::theme::TEXT
         };
 
         // Fold arrow.
@@ -159,20 +139,61 @@ fn rows(
                 ui.scope_id().with(("fold", uuid)),
                 Sense::click(),
             );
-            fold_arrow(&painter, arrow_rect.center(), is_open, text_color);
+            crate::theme::paint_icon(
+                &painter,
+                arrow_rect.expand(3.0),
+                if is_open {
+                    "expand_more"
+                } else {
+                    "chevron_right"
+                },
+                19.0,
+                crate::theme::SUBTLE,
+            );
             if arrow.clicked() {
                 actions.push(Action::ToggleOpen(uuid, !is_open));
             }
         }
         x += 14.0;
 
-        type_icon(&painter, egui::pos2(x + 6.0, cy), kind);
-        x += 18.0;
+        let marker = match app.project.element(uuid) {
+            Some(bb_core::Element::Cube(c)) => c.color,
+            Some(bb_core::Element::Mesh(m)) => m.color,
+            _ => app.project.group(uuid).map_or(0, |g| g.color),
+        };
+        let mc = bb_core::marker_color(marker);
+        let icon_color = Color32::from_rgb(mc[0], mc[1], mc[2]);
+        let icon = match kind {
+            "group" => {
+                if is_open {
+                    "folder_open"
+                } else {
+                    "folder"
+                }
+            }
+            "cube" => "fa-cube",
+            "mesh" => "fa-gem",
+            "locator" => "fa-anchor",
+            "null_object" => "fa-circle",
+            _ => "fiber_manual_record",
+        };
+        crate::theme::paint_icon(
+            &painter,
+            egui::Rect::from_center_size(egui::pos2(x + 8.0, cy), egui::vec2(20.0, 20.0)),
+            icon,
+            if kind == "group" { 20.0 } else { 19.0 },
+            if kind == "group" {
+                crate::theme::TEXT
+            } else {
+                icon_color
+            },
+        );
+        x += 22.0;
         painter.text(
             egui::pos2(x, cy),
             egui::Align2::LEFT_CENTER,
             name,
-            egui::FontId::proportional(13.0),
+            egui::FontId::proportional(15.5),
             text_color,
         );
 
@@ -183,11 +204,21 @@ fn rows(
         );
         let eye = ui.interact(eye_rect, ui.scope_id().with(("eye", uuid)), Sense::click());
         let eye_color = if eye.hovered() {
-            visuals.strong_text_color()
+            crate::theme::LIGHT
         } else {
-            visuals.weak_text_color()
+            crate::theme::TEXT
         };
-        eye_icon(&painter, eye_rect.center(), visible, eye_color);
+        crate::theme::paint_icon(
+            &painter,
+            eye_rect.expand(2.0),
+            if visible {
+                "visibility"
+            } else {
+                "visibility_off"
+            },
+            19.0,
+            eye_color,
+        );
         if eye.clicked() {
             actions.push(Action::ToggleVisible(uuid));
         }
@@ -240,76 +271,5 @@ fn rows(
         if is_group && is_open {
             rows(app, ui, node.children(), Some(uuid), depth + 1, actions);
         }
-    }
-}
-
-// Icons are drawn with shapes so they do not depend on font glyphs.
-
-fn fold_arrow(painter: &egui::Painter, c: egui::Pos2, open: bool, color: Color32) {
-    let pts = if open {
-        vec![
-            c + egui::vec2(-4.0, -2.0),
-            c + egui::vec2(4.0, -2.0),
-            c + egui::vec2(0.0, 3.0),
-        ]
-    } else {
-        vec![
-            c + egui::vec2(-2.0, -4.0),
-            c + egui::vec2(3.0, 0.0),
-            c + egui::vec2(-2.0, 4.0),
-        ]
-    };
-    painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-}
-
-fn type_icon(painter: &egui::Painter, c: egui::Pos2, kind: &str) {
-    match kind {
-        "group" => {
-            let color = Color32::from_rgb(0xe8, 0xc0, 0x5a);
-            let body =
-                egui::Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(12.0, 8.0));
-            let tab =
-                egui::Rect::from_min_size(body.min - egui::vec2(0.0, 2.5), egui::vec2(5.0, 3.0));
-            painter.rect_filled(tab, 1.0, color);
-            painter.rect_filled(body, 1.5, color);
-        }
-        "cube" => {
-            let color = Color32::from_rgb(0x8c, 0xb4, 0xff);
-            let r = egui::Rect::from_center_size(c, egui::vec2(9.0, 9.0));
-            painter.rect_filled(r, 1.5, color.gamma_multiply(0.35));
-            painter.rect_stroke(r, 1.5, Stroke::new(1.5, color), egui::StrokeKind::Inside);
-        }
-        "mesh" => {
-            let color = Color32::from_rgb(0xb5, 0x9c, 0xff);
-            let pts = vec![
-                c + egui::vec2(0.0, -5.0),
-                c + egui::vec2(5.0, 0.0),
-                c + egui::vec2(0.0, 5.0),
-                c + egui::vec2(-5.0, 0.0),
-            ];
-            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-        }
-        _ => {
-            painter.circle_stroke(c, 4.0, Stroke::new(1.5, Color32::from_gray(170)));
-            painter.circle_filled(c, 1.5, Color32::from_gray(170));
-        }
-    }
-}
-
-fn eye_icon(painter: &egui::Painter, c: egui::Pos2, visible: bool, color: Color32) {
-    if visible {
-        let pts: Vec<egui::Pos2> = (0..=16)
-            .map(|i| {
-                let t = i as f32 / 16.0 * std::f32::consts::TAU;
-                c + egui::vec2(6.0 * t.cos(), 3.5 * t.sin())
-            })
-            .collect();
-        painter.add(egui::Shape::closed_line(pts, Stroke::new(1.2, color)));
-        painter.circle_filled(c, 1.8, color);
-    } else {
-        painter.line_segment(
-            [c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)],
-            Stroke::new(1.5, color),
-        );
     }
 }

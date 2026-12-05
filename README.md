@@ -5,7 +5,7 @@ Editor de modelos 3D em blocos (estilo Minecraft) escrito em Rust: uma reescrita
 Usa [egui](https://github.com/emilk/egui) para a interface e [wgpu](https://wgpu.rs) para o
 viewport 3D, e abre e salva o formato `.bbmodel` do Blockbench sem perder dados.
 
-![Blockrust editando um modelo Java Block](docs/screenshot.png)
+![Blockrust com a interface do Blockbench: modo Editar com um modelo low-poly](docs/screenshot.png)
 
 > **Status: fases 0 a 4 do plano completas**, mais um **servidor MCP e uma Skill** para criar
 > modelos low-poly animados com o Claude e o ChatGPT. Modelagem com cubos e malhas, editor de
@@ -63,9 +63,31 @@ blockrust-mcp example fox      # imprime uma spec de exemplo
 As prévias usam a GPU quando existe e um rasterizador por software (llvmpipe) quando não, então
 funcionam também em servidores sem tela.
 
-| Malhas | Pintura | Animação |
+| Tela inicial | Pintura | Animação |
 | --- | --- | --- |
-| ![Editando uma malha](docs/screenshot-mesh.png) | ![Pintando a textura](docs/screenshot-paint.png) | ![Animando um osso](docs/screenshot-animate.png) |
+| ![Tela inicial](docs/screenshot-start.png) | ![Modo Pintar](docs/screenshot-paint.png) | ![Modo Animar](docs/screenshot-animate.png) |
+
+## Interface igual à do Blockbench
+
+A interface reproduz a do Blockbench 5.2 em português do Brasil, a partir da estrutura extraída
+de um Blockbench rodando (`scripts/dump_blockbench_ui.py` + `scripts/gen_ui_assets.py`):
+
+- **Mesmo tema escuro** (cores do `dark.bbtheme`), fontes Assistant e Montserrat e os mesmos
+  ícones (Material Icons, Font Awesome e a fonte de ícones do Blockbench).
+- **Barra de título própria** com o logo, os menus e os botões da janela, como o Blockbench no
+  Windows; **abas de projeto** (vários modelos abertos, "+" para nova aba, ponto de não salvo).
+- **Tela inicial**: lista "Novo" por categoria (Geral, Minecraft, Outros), página do formato com
+  alvo e observações, "Criar novo modelo", projetos recentes (lista ou grade, com busca),
+  configuração rápida no primeiro uso e arte de abertura (feita com os modelos do servidor MCP).
+- **Os mesmos menus** de cada modo (Arquivo, Editar, Transformar, UV, Imagem, Paint, Animação,
+  Quadro-chave, Linha do tempo, Exibição, Ferramentas, Visualizar, Ajuda), com ícones e atalhos.
+  As ações que o Blockrust ainda não tem aparecem desativadas (cinza), em vez de fingirem que
+  funcionam.
+- **Mesmas barras de ferramentas** e **seletor de modo** (Editar, Pintar, Exibição para blocos
+  Java, Animar), **mesmos painéis nos mesmos lugares**: UV e Texturas à esquerda,
+  Transformar/Elemento e Organizador à direita; Cor/Paleta e Camadas no Pintar; Animações,
+  Quadro, Variáveis, Osso e Linha do tempo no Animar; Padrão (slots de exibição) no Exibição.
+- Botões do visualizador (fotografar modelo, grade, ângulos de câmera) e o eixo XYZ no canto.
 
 ## O que já funciona
 
@@ -243,6 +265,9 @@ O plano completo está em
 - [x] Pendências das fases 2 a 4: arestas, loop cut, faca, seleção retangular, pincel redondo e
   suave, editor de curvas, IK, controladores de animação, efeitos e import de `.animation.json`
 - [x] **Extra · IA:** servidor MCP e Skill para modelos low-poly animados (Claude e ChatGPT)
+- [x] **Interface do Blockbench:** tema, tela inicial, abas, menus, barras e painéis iguais
+- [ ] Ações que ainda aparecem desativadas nos menus (cenas de pré-visualização, imagens de
+  referência, configurações, temas claro/contraste, plugins, ...)
 - [ ] **Fase 5 · Formatos:** glTF, FBX, Collada, STL, OptiFine, skins (OBJ já exporta)
 - [ ] **Fase 6 · Plugins (WASM), versão web e beta**
 

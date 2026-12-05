@@ -549,6 +549,7 @@ dependencies = [
  "bb-core",
  "bb-formats",
  "bb-history",
+ "bb-mcp",
  "bb-render",
  "bb-texture",
  "eframe",

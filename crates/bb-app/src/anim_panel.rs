@@ -171,7 +171,7 @@ pub fn new_animation(app: &mut BlockrustApp) {
 /// time, holding the currently displayed value.
 pub fn add_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str) {
     let Some(index) = current_index(app) else {
-        return app.set_status("Create an animation first");
+        return app.set_status("Crie uma animação primeiro");
     };
     let Some(name) = app.project.node_name(bone).map(str::to_owned) else {
         return;
@@ -213,7 +213,7 @@ pub fn add_keyframe(app: &mut BlockrustApp, bone: Uuid, channel: &str) {
 /// Adds a sound, particle or timeline keyframe at the current time.
 pub fn add_effect_keyframe(app: &mut BlockrustApp, channel: &str) {
     let Some(index) = current_index(app) else {
-        return app.set_status("Create an animation first");
+        return app.set_status("Crie uma animação primeiro");
     };
     let time = app.project.animations[index].snap_time(app.anim.time);
     let point = match channel {
@@ -302,7 +302,7 @@ fn timeline_rows(app: &BlockrustApp, anim: &Animation, show_effects: bool) -> Ve
                 node: None,
                 channel,
                 label: if i == 0 {
-                    format!("Effects  {channel}")
+                    format!("Efeitos  {channel}")
                 } else {
                     (*channel).into()
                 },
@@ -339,145 +339,104 @@ fn timeline_rows(app: &BlockrustApp, anim: &Animation, show_effects: bool) -> Ve
     rows
 }
 
-pub fn timeline(app: &mut BlockrustApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut app.anim.show_controllers, false, "Timeline");
-        ui.selectable_value(&mut app.anim.show_controllers, true, "Controllers");
-        if !app.anim.show_controllers {
-            ui.separator();
-            ui.toggle_value(&mut app.anim.graph, "Graph")
-                .on_hover_text("Graph editor: keyframe values as curves");
-            if app.anim.graph {
-                for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
-                    ui.selectable_value(&mut app.anim.graph_axis, i, axis);
-                }
-            }
-            ui.toggle_value(&mut app.anim.controllers.show_effects, "Effects")
-                .on_hover_text("Show the sound, particle and timeline script lanes");
-        }
-    });
-    ui.separator();
+/// The timeline panel body: keyframe lanes, the graph editor, or the
+/// animation controllers.
+pub fn timeline_body(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     if app.anim.show_controllers {
-        crate::controller_panel::show(app, ui);
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                crate::controller_panel::show(app, ui);
+            });
         return;
     }
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(230.0);
-            controls(app, ui);
-        });
-        ui.separator();
-        ui.vertical(|ui| {
-            if app.anim.graph {
-                graph_view(app, ui);
-            } else {
-                keyframe_lanes(app, ui);
+    if app.anim.graph {
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
+                ui.selectable_value(&mut app.anim.graph_axis, i, axis);
             }
         });
-    });
+        graph_view(app, ui);
+    } else {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| keyframe_lanes(app, ui));
+    }
 }
 
-fn controls(app: &mut BlockrustApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.strong("Animation");
-        if ui.small_button("+ New").clicked() {
-            new_animation(app);
-        }
-        if current_index(app).is_some() && ui.small_button("Delete").clicked() {
-            let id = app.anim.current.take();
-            edit_animations(app, "Delete Animation", |app| {
-                app.project.animations.retain(|a| Some(a.uuid) != id)
-            });
-            app.anim.current = app.project.animations.first().map(|a| a.uuid);
-        }
-    });
-    if app.anim.current.is_none() || current_index(app).is_none() {
-        app.anim.current = app.project.animations.first().map(|a| a.uuid);
-    }
-    let names: Vec<(Uuid, String)> = app
-        .project
-        .animations
-        .iter()
-        .map(|a| (a.uuid, a.name.clone()))
-        .collect();
-    if names.is_empty() {
-        ui.weak("No animations yet. Click + New.");
-        return;
-    }
-    let current_name = current_animation(app)
-        .map(|a| a.name.clone())
-        .unwrap_or_default();
-    egui::ComboBox::from_id_salt("animation_select")
-        .width(220.0)
-        .selected_text(current_name)
-        .show_ui(ui, |ui| {
-            for (id, name) in &names {
-                if ui
-                    .selectable_label(app.anim.current == Some(*id), name)
-                    .clicked()
-                {
-                    app.anim.current = Some(*id);
-                    app.anim.time = 0.0;
-                    app.anim.selected_keyframes.clear();
-                    app.changed();
-                }
-            }
-        });
-    let Some(index) = current_index(app) else {
-        return;
+/// Blockbench "Adicionar quadro-chave": keys every channel of the selected bone.
+pub fn add_keyframe_selected(app: &mut BlockrustApp) {
+    let Some(bone) = selected_bone(app) else {
+        return app.set_status("Selecione um osso para adicionar quadros-chave");
     };
+    for &channel in node_channels(app, bone) {
+        add_keyframe(app, bone, channel);
+    }
+}
+
+/// Name, length, loop and snapping of an animation (Animações panel).
+pub fn animation_properties(app: &mut BlockrustApp, ui: &mut egui::Ui, index: usize) {
     let before = app.project.animations[index].clone();
     let mut a = before.clone();
-    egui::Grid::new("anim_props").num_columns(2).show(ui, |ui| {
-        ui.label("Name");
-        ui.text_edit_singleline(&mut a.name);
-        ui.end_row();
-        ui.label("Length");
-        ui.add(
-            egui::DragValue::new(&mut a.length)
-                .range(0.0..=600.0)
-                .speed(0.05)
-                .suffix(" s"),
-        );
-        ui.end_row();
-        ui.label("Loop");
-        egui::ComboBox::from_id_salt("loop_mode")
-            .selected_text(&a.loop_mode)
-            .show_ui(ui, |ui| {
-                for m in ["once", "hold", "loop"] {
-                    ui.selectable_value(&mut a.loop_mode, m.to_string(), m);
-                }
-            });
-        ui.end_row();
-        ui.label("Snapping");
-        ui.add(
-            egui::DragValue::new(&mut a.snapping)
-                .range(1.0..=500.0)
-                .suffix(" fps"),
-        );
-        ui.end_row();
-    });
+    egui::Grid::new("anim_props")
+        .num_columns(2)
+        .spacing([10.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Nome");
+            ui.add(egui::TextEdit::singleline(&mut a.name).desired_width(f32::INFINITY));
+            ui.end_row();
+            ui.label("Duração");
+            ui.add(
+                egui::DragValue::new(&mut a.length)
+                    .range(0.0..=600.0)
+                    .speed(0.05)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+            ui.label("Repetir");
+            egui::ComboBox::from_id_salt("loop_mode")
+                .selected_text(match a.loop_mode.as_str() {
+                    "loop" => "Repetir",
+                    "hold" => "Manter no último quadro",
+                    _ => "Tocar uma vez",
+                })
+                .show_ui(ui, |ui| {
+                    for (m, label) in [
+                        ("once", "Tocar uma vez"),
+                        ("hold", "Manter no último quadro"),
+                        ("loop", "Repetir"),
+                    ] {
+                        ui.selectable_value(&mut a.loop_mode, m.to_string(), label);
+                    }
+                });
+            ui.end_row();
+            ui.label("Snapping");
+            ui.add(
+                egui::DragValue::new(&mut a.snapping)
+                    .range(1.0..=500.0)
+                    .suffix(" fps"),
+            );
+            ui.end_row();
+        });
     if a != before {
         app.begin_edit("Animation Properties", Aspects::default().with_animations());
         app.project.animations[index] = a;
         app.changed();
     }
-    ui.horizontal(|ui| {
-        let label = if app.anim.playing { "Pause" } else { "Play" };
-        if ui.button(label).on_hover_text("Space").clicked() {
-            toggle_play(app);
-        }
-        if ui.button("|<").on_hover_text("Go to start").clicked() {
-            app.anim.time = 0.0;
-            app.changed();
-        }
-        ui.monospace(format!("{:.2} s", app.anim.time));
-    });
+    ui.add_space(6.0);
+    if ui.button("Apagar animação").clicked() {
+        let id = app.anim.current.take();
+        edit_animations(app, "Delete Animation", |app| {
+            app.project.animations.retain(|a| Some(a.uuid) != id)
+        });
+        app.anim.current = app.project.animations.first().map(|a| a.uuid);
+    }
 }
 
 fn keyframe_lanes(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     let Some(index) = current_index(app) else {
-        ui.weak("Select or create an animation.");
+        ui.weak("Selecione ou crie uma animação.");
         return;
     };
     let anim = app.project.animations[index].clone();
@@ -740,14 +699,12 @@ fn keyframe_lanes(app: &mut BlockrustApp, ui: &mut egui::Ui) {
 
 /// Right panel in Animate mode: bone keyframe buttons and the selected keyframe.
 pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
-    ui.heading("Keyframe");
-    ui.separator();
     if let Some(bone) = selected_bone(app) {
         let name = app.project.node_name(bone).unwrap_or_default().to_owned();
         let null = is_null_object(app, bone);
         ui.label(format!(
             "{}: {name}",
-            if null { "Null object" } else { "Bone" }
+            if null { "Objeto nulo" } else { "Osso" }
         ));
         ui.horizontal(|ui| {
             for &channel in node_channels(app, bone) {
@@ -756,7 +713,9 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                     .add(egui::Button::new(
                         egui::RichText::new(label).color(channel_color(channel)),
                     ))
-                    .on_hover_text(format!("Add a {channel} keyframe at the current time"))
+                    .on_hover_text(format!(
+                        "Adicionar quadro-chave de {channel} no tempo atual"
+                    ))
                     .clicked()
                 {
                     add_keyframe(app, bone, channel);
@@ -767,16 +726,18 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
             crate::properties_panel::null_object_settings(app, ui, bone);
         }
     } else {
-        ui.weak("Select a bone (group) to add keyframes.");
+        ui.weak("Selecione um osso (grupo) para adicionar quadros-chave.");
     }
     ui.horizontal(|ui| {
-        ui.label("Effects:");
+        ui.label("Efeitos:");
         for channel in EFFECT_CHANNELS {
             if ui
                 .add(egui::Button::new(
                     egui::RichText::new(format!("+ {channel}")).color(channel_color(channel)),
                 ))
-                .on_hover_text(format!("Add a {channel} keyframe at the current time"))
+                .on_hover_text(format!(
+                    "Adicionar quadro-chave de {channel} no tempo atual"
+                ))
                 .clicked()
             {
                 app.anim.controllers.show_effects = true;
@@ -796,7 +757,7 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 app.anim.selected_keyframes.len()
             ));
         } else {
-            ui.weak("Click a keyframe in the timeline to edit it. Double-click a lane to add one.");
+            ui.weak("Clique em um quadro-chave na linha do tempo para editá-lo. Clique duas vezes em uma faixa para criar um.");
         }
         return;
     };
@@ -819,7 +780,7 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         .num_columns(2)
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
-            ui.label("Time");
+            ui.label("Tempo");
             ui.add(
                 egui::DragValue::new(&mut kf.time)
                     .range(0.0..=600.0)
@@ -868,7 +829,7 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 }
                 ui.end_row();
             }
-            ui.label("Interpolation");
+            ui.label("Interpolação");
             egui::ComboBox::from_id_salt("interp")
                 .selected_text(kf.interpolation.name())
                 .show_ui(ui, |ui| {
@@ -878,8 +839,12 @@ pub fn properties(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 });
             ui.end_row();
         });
-    ui.weak("Values accept Molang, e.g. math.sin(q.anim_time * 360) * 20");
-    if ui.button("Delete Keyframe").on_hover_text("Del").clicked() {
+    ui.weak("Os valores aceitam Molang, ex.: math.sin(q.anim_time * 360) * 20");
+    if ui
+        .button("Apagar quadro-chave")
+        .on_hover_text("Del")
+        .clicked()
+    {
         delete_selected_keyframes(app);
         return;
     }
@@ -960,7 +925,7 @@ enum GraphHit {
 /// value, and bezier handles to shape the curve.
 fn graph_view(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     let Some(index) = current_index(app) else {
-        ui.weak("Select or create an animation.");
+        ui.weak("Selecione ou crie uma animação.");
         return;
     };
     let anim = app.project.animations[index].clone();
@@ -976,7 +941,7 @@ fn graph_view(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         })
         .or_else(|| selected_bone(app));
     let Some(node) = selected_node else {
-        ui.weak("Select a bone or a keyframe to see its curves.");
+        ui.weak("Selecione um osso ou quadro-chave para ver as curvas.");
         return;
     };
     let axis = app.anim.graph_axis.min(2);
