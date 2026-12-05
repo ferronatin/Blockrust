@@ -14,10 +14,19 @@ use crate::tools::{self, Session};
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Blockrust builds beautiful low-poly 3D models with animations (Blockbench .bbmodel, OBJ, Bedrock). \
-Workflow: 1) call get_guide once, 2) plan the silhouette, palette and parts, 3) build_model with a full spec, \
+const INSTRUCTIONS: &str = "Blockrust builds Minecraft-style models (blocks, items, swords, mobs with pixel-art textures, box UV, \
+animation presets, Java resource packs and Bedrock add-ons) and smooth low-poly 3D models (Blockbench .bbmodel, OBJ). \
+Workflow: 1) call get_guide once (topic minecraft for Minecraft models), 2) plan the silhouette, palette and parts, 3) build_model with a full spec, \
 4) look at the preview and refine with edit_model, 5) check other views and animations with render_preview, \
 6) save_model / export_model. Units are 1/16 block, y is up, models face -Z and stand on y = 0.";
+
+const MINECRAFT_PROMPT: &str = "Create a beautiful Minecraft-style model with Blockrust: {subject}.\n\n\
+1. Call get_guide with topic minecraft and follow its art direction; look at the closest mc_ example.\n\
+2. Pick the kind (item, block or entity) and plan vanilla-like proportions, a 5-8 colour palette, materials and pixel-art faces.\n\
+3. Call build_model with the complete spec (style minecraft). Entities get idle and walk animations (presets) and more if they fit.\n\
+4. Critique the preview (whole pixels, readable face/sprite, outlines, contrast) and refine with edit_model.\n\
+5. Check other views, display slots for items/blocks, and every animation as a contact sheet.\n\
+6. Save it with save_model and export a java_resource_pack (items/blocks) or bedrock_addon (entities); tell me where the files are and how to use them in game.";
 
 const PROMPT_TEXT: &str = "Create a beautiful low-poly 3D model with Blockrust: {subject}.\n\n\
 1. Call get_guide and follow its art direction.\n\
@@ -106,6 +115,11 @@ impl Server {
                 self.session(session).call(name, &args).to_json()
             }
             "prompts/list" => json!({"prompts": [{
+                "name": "minecraft_model",
+                "title": "Create a Minecraft-style model",
+                "description": "Guided workflow for a Minecraft-style block, item or animated mob with pixel-art textures, exported as a resource pack or add-on.",
+                "arguments": [{"name": "subject", "description": "What to make, e.g. 'an enchanted ruby sword' or 'a cute snail mob'", "required": true}]
+            }, {
                 "name": "lowpoly_model",
                 "title": "Create a low-poly model",
                 "description": "Guided workflow to design, build, check and save a beautiful animated low-poly model.",
@@ -118,7 +132,7 @@ impl Server {
                     .unwrap_or("something charming");
                 json!({
                     "description": "Create a low-poly model",
-                    "messages": [{"role": "user", "content": {"type": "text", "text": PROMPT_TEXT.replace("{subject}", subject)}}]
+                    "messages": [{"role": "user", "content": {"type": "text", "text": if params.get("name").and_then(Value::as_str) == Some("minecraft_model") { MINECRAFT_PROMPT } else { PROMPT_TEXT }.replace("{subject}", subject)}}]
                 })
             }
             "resources/list" => {
@@ -371,7 +385,10 @@ mod tests {
             let (p, _, stats) = crate::spec::build(&spec).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(!p.elements.is_empty(), "{name}");
             assert!(stats.warnings.is_empty(), "{name}: {:?}", stats.warnings);
-            assert!(!p.animations.is_empty(), "{name} should be animated");
+            // Java blocks/items cannot be animated in Minecraft.
+            if p.meta.model_format != "java_block" {
+                assert!(!p.animations.is_empty(), "{name} should be animated");
+            }
         }
     }
 }

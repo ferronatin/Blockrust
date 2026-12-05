@@ -1,0 +1,34 @@
+{
+  "name": "Glow Lantern",
+  "description": "A decorative block: iron frame, glowing core with a pixel-art flame, chain loop on top. Uses the vanilla block display.",
+  "style": "minecraft",
+  "kind": "block",
+  "palette": {
+    "iron": "#3d4148",
+    "iron_light": "#6b717c",
+    "glass": "#ffd27a",
+    "flame": "#ff8a1f",
+    "core": "#fff2b0"
+  },
+  "colors": {"o": "flame", "y": "core", "#": "iron_light"},
+  "parts": [
+    {"name": "lantern", "pivot": [8, 0, 8], "shapes": [
+      {"name": "base", "type": "box", "from": [4, 0, 4], "to": [12, 2, 12], "color": "iron", "material": "metal", "border": "bevel"},
+      {"name": "glass", "type": "box", "from": [5, 2, 5], "to": [11, 9, 11], "color": "glass", "material": "glass",
+        "faces": {
+          "north": {"art": ["......", "..o...", "..oo..", ".oyo..", ".oyyo.", "..yy.."], "at": [0, 1]},
+          "south": {"art": ["......", "...o..", "..oo..", "..oyo.", ".oyyo.", "..yy.."], "at": [0, 1]},
+          "east": {"art": ["......", "..o...", "..oo..", ".oyo..", ".oyyo.", "..yy.."], "at": [0, 1]},
+          "west": {"art": ["......", "...o..", "..oo..", "..oyo.", ".oyyo.", "..yy.."], "at": [0, 1]}
+        }},
+      {"name": "post", "type": "box", "from": [4.5, 2, 4.5], "to": [5.5, 9, 5.5], "color": "iron", "material": "metal", "mirror_x": false},
+      {"name": "post2", "type": "box", "from": [10.5, 2, 4.5], "to": [11.5, 9, 5.5], "color": "iron", "material": "metal"},
+      {"name": "post3", "type": "box", "from": [4.5, 2, 10.5], "to": [5.5, 9, 11.5], "color": "iron", "material": "metal"},
+      {"name": "post4", "type": "box", "from": [10.5, 2, 10.5], "to": [11.5, 9, 11.5], "color": "iron", "material": "metal"},
+      {"name": "cap", "type": "box", "from": [5, 9, 5], "to": [11, 11, 11], "color": "iron", "material": "metal", "border": "bevel"},
+      {"name": "cap_top", "type": "box", "from": [6, 11, 6], "to": [10, 12, 10], "color": "iron_light", "material": "metal"},
+      {"name": "loop", "type": "box", "from": [7, 12, 7.5], "to": [9, 15, 8.5], "color": "iron", "material": "metal",
+        "faces": {"north": {"art": ["##", "#.", "##"], "at": [0, 0]}, "south": {"art": ["##", ".#", "##"], "at": [0, 0]}}}
+    ]}
+  ]
+}

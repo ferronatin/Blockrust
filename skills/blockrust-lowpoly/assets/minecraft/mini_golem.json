@@ -1,0 +1,224 @@
+{
+  "name": "Mini Golem",
+  "description": "A biped Bedrock entity: mossy stone-brick body, glowing eyes, vines, swinging arms; walk, idle and attack animations from presets.",
+  "style": "minecraft",
+  "kind": "entity",
+  "palette": {
+    "stone": "#8f9198",
+    "stone_dark": "#5d6068",
+    "moss": "#4f8a3a",
+    "eye": "#7cf2ff",
+    "ink": "#1b1d22",
+    "vine": "#3e7a2c"
+  },
+  "colors": {
+    "#": "ink",
+    "e": "eye",
+    "m": "moss",
+    "v": "vine"
+  },
+  "parts": [
+    {
+      "name": "body",
+      "pivot": [
+        0,
+        12,
+        0
+      ],
+      "shapes": [
+        {
+          "type": "box",
+          "from": [
+            -6,
+            9,
+            -4
+          ],
+          "to": [
+            6,
+            21,
+            4
+          ],
+          "color": "stone",
+          "material": "stone_bricks",
+          "faces": {
+            "north": {
+              "art": [
+                "..m.........",
+                ".mmm.....v..",
+                "..m......v..",
+                ".........v.."
+              ],
+              "at": [
+                0,
+                0
+              ]
+            },
+            "up": {
+              "material": "grass_top",
+              "color": "moss"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "head",
+      "parent": "body",
+      "pivot": [
+        0,
+        21,
+        0
+      ],
+      "shapes": [
+        {
+          "type": "box",
+          "from": [
+            -4,
+            21,
+            -4
+          ],
+          "to": [
+            4,
+            29,
+            4
+          ],
+          "color": "stone",
+          "material": "stone",
+          "faces": {
+            "north": {
+              "art": [
+                "........",
+                "........",
+                ".##..##.",
+                ".#e..e#.",
+                "........",
+                "...##...",
+                "..####..",
+                "........"
+              ],
+              "at": [
+                0,
+                0
+              ]
+            },
+            "up": {
+              "material": "leaves",
+              "color": "moss"
+            }
+          }
+        },
+        {
+          "name": "nose",
+          "type": "box",
+          "from": [
+            -1,
+            23,
+            -6
+          ],
+          "to": [
+            1,
+            26,
+            -4
+          ],
+          "color": "stone_dark",
+          "material": "stone"
+        }
+      ]
+    },
+    {
+      "name": "arm_right",
+      "parent": "body",
+      "pivot": [
+        7,
+        20,
+        0
+      ],
+      "mirror_x": true,
+      "shapes": [
+        {
+          "type": "box",
+          "from": [
+            6,
+            7,
+            -2.5
+          ],
+          "to": [
+            10,
+            21,
+            2.5
+          ],
+          "color": "stone",
+          "material": "stone_bricks",
+          "faces": {
+            "down": {
+              "material": "stone",
+              "color": "stone_dark"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "leg_right",
+      "parent": "body",
+      "pivot": [
+        3,
+        9,
+        0
+      ],
+      "mirror_x": true,
+      "shapes": [
+        {
+          "type": "box",
+          "from": [
+            0.5,
+            0,
+            -2.5
+          ],
+          "to": [
+            5.5,
+            9,
+            2.5
+          ],
+          "color": "stone_dark",
+          "material": "stone"
+        }
+      ]
+    }
+  ],
+  "animations": [
+    {
+      "name": "walk",
+      "preset": "walk",
+      "legs": [
+        "leg_right",
+        "leg_left"
+      ],
+      "arms": [
+        "arm_right",
+        "arm_left"
+      ],
+      "body": "body",
+      "head": "head"
+    },
+    {
+      "name": "idle",
+      "preset": "idle",
+      "body": "body",
+      "head": "head",
+      "arms": [
+        "arm_right",
+        "arm_left"
+      ]
+    },
+    {
+      "name": "attack",
+      "preset": "attack",
+      "arms": [
+        "arm_right",
+        "arm_left"
+      ],
+      "body": "body"
+    }
+  ]
+}

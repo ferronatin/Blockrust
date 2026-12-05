@@ -1,0 +1,14 @@
+{
+  "name": "Amethyst Ore",
+  "description": "A full Java block: deepslate-like stone with amethyst ore clusters and a bevelled top, using the vanilla block display.",
+  "style": "minecraft",
+  "kind": "block",
+  "palette": {"stone": "#4d4f57", "amethyst": "#b56cff", "glint": "#f2d7ff"},
+  "parts": [
+    {"name": "block", "pivot": [8, 8, 8], "shapes": [
+      {"type": "box", "from": [0, 0, 0], "to": [16, 16, 16], "color": "amethyst", "material": "ore", "accent": "stone",
+        "faces": {"up": {"material": "stone", "color": "stone", "border": "bevel"},
+                  "down": {"material": "stone", "color": "stone"}}}
+    ]}
+  ]
+}

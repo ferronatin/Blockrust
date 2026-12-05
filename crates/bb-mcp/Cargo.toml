@@ -20,5 +20,6 @@ base64.workspace = true
 image.workspace = true
 glam.workspace = true
 tiny_http = "0.12"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 # Backends for headless previews (Vulkan/Metal/DX12 GPUs, GL incl. software llvmpipe).
 wgpu = { version = "30", features = ["gles", "vulkan", "metal", "dx12"] }

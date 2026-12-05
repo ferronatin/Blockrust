@@ -1,0 +1,24 @@
+{
+  "name": "War Hammer",
+  "description": "A custom 3D handheld item made of boxes (Java item model): planks handle with leather wraps, iron head with bevelled faces and a gold band.",
+  "style": "minecraft",
+  "kind": "item",
+  "palette": {
+    "wood": "#8a5a34",
+    "leather": "#5a3322",
+    "iron": "#c9ced6",
+    "steel": "#8d96a3",
+    "gold": "#f0bd45"
+  },
+  "parts": [
+    {"name": "hammer", "pivot": [8, 8, 8], "shapes": [
+      {"name": "handle", "type": "box", "from": [7, 0, 7], "to": [9, 13, 9], "color": "wood", "material": "log"},
+      {"name": "grip_low", "type": "box", "from": [6.5, 1, 6.5], "to": [9.5, 4, 9.5], "color": "leather", "material": "stripes", "accent": "#7a4a30"},
+      {"name": "pommel", "type": "box", "from": [6.5, -1, 6.5], "to": [9.5, 1, 9.5], "color": "gold", "material": "metal", "border": "bevel"},
+      {"name": "head", "type": "box", "from": [3, 12, 5], "to": [13, 17, 11], "color": "iron", "material": "metal", "border": "bevel"},
+      {"name": "band", "type": "box", "from": [7, 11.5, 4.5], "to": [9, 17.5, 11.5], "color": "gold", "material": "metal", "border": "bevel"},
+      {"name": "face_left", "type": "box", "from": [2, 12.5, 5.5], "to": [3, 16.5, 10.5], "color": "steel", "material": "metal", "border": "dark"},
+      {"name": "face_right", "type": "box", "from": [13, 12.5, 5.5], "to": [14, 16.5, 10.5], "color": "steel", "material": "metal", "border": "dark"}
+    ]}
+  ]
+}

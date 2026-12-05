@@ -1,7 +1,7 @@
 interface:
-  display_name: "Blockrust Low-Poly"
-  short_description: "Design, animate and export beautiful low-poly 3D models"
-  default_prompt: "Make a cute animated low-poly fox and save it as a .bbmodel."
+  display_name: "Blockrust Minecraft & Low-Poly"
+  short_description: "Minecraft-style blocks, items and mobs with pixel art and animations, plus low-poly 3D"
+  default_prompt: "Make a cute animated Minecraft-style mob and export it as a Bedrock add-on."
 dependencies:
   tools:
     - type: "mcp"
