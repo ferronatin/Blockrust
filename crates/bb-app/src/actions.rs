@@ -41,6 +41,9 @@ pub fn enabled(app: &BlockrustApp, id: &str) -> bool {
         | "discord"
         | "report_issue"
         | "plugin_documentation"
+        | "plugins_window"
+        | "ai_assistant"
+        | "reload_plugins"
         | "toggle_sidebars"
         | "reset_layout" => true,
         f if CREATABLE_FORMATS.contains(&f) => true,
@@ -48,7 +51,7 @@ pub fn enabled(app: &BlockrustApp, id: &str) -> bool {
         | "export" | "import_project" => project,
         "export_bedrock" => project && app.project.elements.iter().all(|e| e.as_mesh().is_none()),
         "export_blockmodel" => project,
-        "export_obj" | "screenshot_model" | "screenshot" => project,
+        "export_obj" | "export_gltf" | "screenshot_model" | "screenshot" => project,
         "export_animation_file" | "save_all_animations" => {
             project && !app.project.animations.is_empty()
         }
@@ -150,6 +153,7 @@ pub fn run(app: &mut BlockrustApp, id: &str, ctx: &egui::Context) -> bool {
         "export_bedrock" => app.export("bedrock"),
         "export_blockmodel" => app.export("java"),
         "export_obj" => app.export("obj"),
+        "export_gltf" => app.export("gltf"),
         "export_animation_file" | "save_all_animations" => app.export("bedrock_animation"),
         "load_animation_file" => app.import_animation_dialog(),
         "screenshot_model" | "screenshot" => app.screenshot(),
@@ -292,6 +296,9 @@ pub fn run(app: &mut BlockrustApp, id: &str, ctx: &egui::Context) -> bool {
         "import_texture" => app.import_texture_dialog(),
         "create_texture" => app.new_texture(),
         "about_window" => app.shell.about = true,
+        "plugins_window" => app.plugins.open = true,
+        "ai_assistant" => app.ai.open = !app.ai.open,
+        "reload_plugins" => app.plugins.reload(),
         "quickstart" => ctx.open_url(egui::OpenUrl::new_tab("https://blockbench.net/quickstart")),
         "wiki" => ctx.open_url(egui::OpenUrl::new_tab("https://blockbench.net/wiki")),
         "discord" => ctx.open_url(egui::OpenUrl::new_tab("https://discord.gg/blockbench")),

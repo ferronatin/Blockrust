@@ -75,6 +75,7 @@ fn fill_palette(root: &mut Map<String, Value>, template: &str, build: &str) -> R
             "dark",
             match build {
                 "humanoid" | "chibi" => "#3b3f6b".into(),
+                "pig" => "#c4737c".into(),
                 _ => hex(shade(main, -2.2)),
             },
         ),

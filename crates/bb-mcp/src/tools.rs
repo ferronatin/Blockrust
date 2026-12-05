@@ -822,6 +822,18 @@ impl Session {
                         vec![path.display().to_string()]
                     }
                     "obj" => crate::obj::export(&project, &path, None)?,
+                    "gltf" => {
+                        let path = path.with_extension("gltf");
+                        std::fs::write(&path, crate::gltf::to_gltf(&project))
+                            .map_err(|e| e.to_string())?;
+                        vec![path.display().to_string()]
+                    }
+                    "glb" => {
+                        let path = path.with_extension("glb");
+                        std::fs::write(&path, crate::gltf::to_glb(&project))
+                            .map_err(|e| e.to_string())?;
+                        vec![path.display().to_string()]
+                    }
                     "bedrock_geometry" => {
                         if project.elements.iter().any(|e| e.as_mesh().is_some()) {
                             return Err("Bedrock geometry only has boxes: this model uses meshes (spheres, cones...). Export obj or bbmodel, or rebuild with boxes only and \"format\": \"bedrock\".".into());
