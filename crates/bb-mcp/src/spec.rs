@@ -806,7 +806,9 @@ pub(crate) fn build_animation(
 /// Builds a project from a spec. Returns the project, its palette and stats.
 /// Specs with `"style": "minecraft"` (or a `kind`) use the Minecraft builder.
 pub fn build(spec: &Value) -> Res<(Project, Palette, Stats)> {
-    if spec.get("style").and_then(Value::as_str) == Some("minecraft") || spec.get("kind").is_some()
+    if spec.get("style").and_then(Value::as_str) == Some("minecraft")
+        || spec.get("kind").is_some()
+        || spec.get("template").is_some()
     {
         return crate::minecraft::build(spec);
     }
@@ -1015,6 +1017,15 @@ pub fn edit(spec: &mut Value, edit: &Map<String, Value>) -> Res<Vec<String>> {
         "edition",
         "display",
         "texture_size",
+        "template",
+        "build",
+        "face",
+        "material",
+        "markings",
+        "belly",
+        "remove",
+        "extra_animations",
+        "colors",
     ] {
         if let Some(v) = edit.get(key) {
             root.insert(key.into(), v.clone());

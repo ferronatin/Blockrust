@@ -460,6 +460,7 @@ dependencies = [
  "bb-core",
  "bb-formats",
  "bb-render",
+ "bb-texture",
  "glam",
  "image",
  "serde_json",

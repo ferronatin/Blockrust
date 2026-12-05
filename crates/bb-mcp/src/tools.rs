@@ -368,8 +368,16 @@ impl Session {
     }
 
     /// Text summary + a three-quarter preview, after a build or an edit.
-    fn built(&mut self, summary: Value, log: Option<Vec<String>>, preview: bool) -> ToolResult {
+    fn built(&mut self, mut summary: Value, log: Option<Vec<String>>, preview: bool) -> ToolResult {
         let mut text = String::new();
+        // A quick quality review rides along with every build.
+        if let Some(p) = &self.project {
+            let r = crate::review::review(p);
+            summary["review"] = json!({
+                "score": r.score,
+                "findings": r.findings.iter().map(|f| format!("[{}] {}", f.level, f.message)).collect::<Vec<_>>(),
+            });
+        }
         if let Some(log) = log {
             text.push_str(&format!("Changes: {}\n", log.join("; ")));
         }
@@ -473,6 +481,44 @@ impl Session {
                 let log = spec::edit(&mut spec, &changes)?;
                 let summary = self.set_model(spec)?;
                 Ok(self.built(summary, Some(log), preview))
+            }
+            "palette_from_image" => {
+                let bytes = if let Some(p) = str_arg(args, "path") {
+                    std::fs::read(self.resolve(p)).map_err(|e| format!("cannot read {p}: {e}"))?
+                } else if let Some(d) = str_arg(args, "data") {
+                    let b64 = d.split_once("base64,").map_or(d, |(_, b)| b);
+                    base64::engine::general_purpose::STANDARD
+                        .decode(b64.trim())
+                        .map_err(|e| format!("\"data\" is not base64: {e}"))?
+                } else {
+                    return Err(
+                        "give \"path\" (an image file) or \"data\" (base64 PNG/JPEG)".into(),
+                    );
+                };
+                let img = image::load_from_memory(&bytes)
+                    .map_err(|e| format!("not an image: {e}"))?
+                    .to_rgba8();
+                let k = args.get("colors").and_then(Value::as_u64).unwrap_or(7) as usize;
+                let v = crate::refimg::from_image(&img, k);
+                let mut out = ToolResult::text(format!(
+                    "Colours of the reference (background removed), most common first, and a palette for templates (main, dark, belly, accent, ink). Put \"palette\" in the spec, adjust by eye, and keep proportions from the reference:\n{}",
+                    serde_json::to_string_pretty(&v).unwrap_or_default()
+                ));
+                out.structured = Some(v);
+                Ok(out)
+            }
+            "review_model" => {
+                let p = self
+                    .project
+                    .as_ref()
+                    .ok_or("no model yet: build or open one first")?;
+                let r = crate::review::review(p).to_json();
+                let mut out = ToolResult::text(format!(
+                    "Quality review (fix problems first, then warnings; re-run after edits):\n{}",
+                    serde_json::to_string_pretty(&r).unwrap_or_default()
+                ));
+                out.structured = Some(r);
+                Ok(out)
             }
             "get_model" => {
                 let spec = self.spec.as_ref().ok_or("no model yet")?;
@@ -787,6 +833,24 @@ pub fn definitions() -> Value {
                 "preview": {"type": "boolean"}
             }},
             "annotations": builds
+        },
+        {
+            "name": "palette_from_image",
+            "title": "Palette from a reference image",
+            "description": "Extracts the colours of a reference image (a drawing, screenshot or photo the user shared) with the background removed, and maps them to template roles (main, dark, belly, accent, ink). Use it to match a mob or item to its reference; read the proportions from the image yourself.",
+            "inputSchema": {"type": "object", "properties": {
+                "path": {"type": "string", "description": "Image file on this computer."},
+                "data": {"type": "string", "description": "Or the image as base64 (a data: URL is fine)."},
+                "colors": {"type": "integer", "description": "How many colours (2-12, default 7)."}
+            }},
+            "annotations": read_only
+        },
+        {
+            "name": "review_model",
+            "title": "Review model quality",
+            "description": "Checks the current model like an experienced Minecraft modeler would: flat or noisy textures, low contrast, a mob without a face, pivots away from the joints, z-fighting, floating cubes, entities sinking into the ground, limbs that never animate. Returns a 0-100 score and concrete fixes. Run it before showing a model and fix what it reports.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": read_only
         },
         {
             "name": "get_model",

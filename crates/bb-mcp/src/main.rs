@@ -14,6 +14,9 @@ USAGE:
                                          build a model from a spec file
   blockrust-mcp render MODEL.bbmodel OUT.png [--view three_quarter] [--size 768]
                                          [--animation NAME --times 0,0.25,0.5]
+  blockrust-mcp review MODEL.bbmodel     quality review (score + concrete fixes)
+  blockrust-mcp export MODEL.bbmodel FORMAT OUT [--namespace NS]
+                                         java_resource_pack, bedrock_addon, geckolib, gltf, ...
   blockrust-mcp example NAME             print a built-in example spec (fox, pine_tree, ...)
 
 OPTIONS:
@@ -138,6 +141,56 @@ fn main() {
                 std::process::exit(1);
             }
             eprintln!("wrote {out}");
+        }
+        Some("review") => {
+            let Some(model) = args.get(1) else {
+                fail(USAGE);
+            };
+            let mut session = bb_mcp::tools::Session::new(workdir);
+            let r = session.call(
+                "open_model",
+                serde_json::json!({"path": model, "preview": false})
+                    .as_object()
+                    .expect("object"),
+            );
+            if r.is_error {
+                fail("cannot open the model");
+            }
+            let r = session.call("review_model", &serde_json::Map::new());
+            for c in &r.content {
+                if let bb_mcp::tools::Content::Text(t) = c {
+                    println!("{t}");
+                }
+            }
+        }
+        Some("export") => {
+            let (Some(model), Some(format), Some(out)) = (args.get(1), args.get(2), args.get(3))
+            else {
+                fail(USAGE);
+            };
+            let mut session = bb_mcp::tools::Session::new(workdir);
+            let r = session.call(
+                "open_model",
+                serde_json::json!({"path": model, "preview": false})
+                    .as_object()
+                    .expect("object"),
+            );
+            if r.is_error {
+                fail("cannot open the model");
+            }
+            let mut a = serde_json::json!({"format": format, "path": out});
+            if let Some(ns) = arg_value(&args, "--namespace") {
+                a["namespace"] = ns.into();
+            }
+            let r = session.call("export_model", a.as_object().expect("object"));
+            for c in &r.content {
+                if let bb_mcp::tools::Content::Text(t) = c {
+                    println!("{t}");
+                }
+            }
+            if r.is_error {
+                std::process::exit(1);
+            }
         }
         Some("example") => {
             let name = args.get(1).map(String::as_str).unwrap_or("");
