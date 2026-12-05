@@ -96,10 +96,20 @@ struct Snapshot {
     groups: Vec<(Uuid, Option<(usize, Group)>)>,
     outliner: Option<Vec<OutlinerNode>>,
     textures: Option<Vec<Texture>>,
-    project: Option<(String, Meta, Resolution)>,
+    /// Name, meta, resolution, and the display settings and palette kept in `extra`.
+    project: Option<ProjectFields>,
     /// Animations, plus the animation controllers (kept as JSON in `extra`).
     animations: Option<(Vec<Animation>, Option<serde_json::Value>)>,
 }
+
+/// Name, meta, resolution, `display` and `palette` of a project.
+type ProjectFields = (
+    String,
+    Meta,
+    Resolution,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+);
 
 impl Snapshot {
     fn capture(project: &Project, aspects: &Aspects) -> Snapshot {
@@ -135,6 +145,8 @@ impl Snapshot {
                     project.name.clone(),
                     project.meta.clone(),
                     project.resolution,
+                    project.extra.get("display").cloned(),
+                    project.extra.get("palette").cloned(),
                 )
             }),
             animations: aspects.animations.then(|| {
@@ -155,10 +167,20 @@ impl Snapshot {
         if let Some(t) = &self.textures {
             project.textures = t.clone();
         }
-        if let Some((name, meta, res)) = &self.project {
+        if let Some((name, meta, res, display, palette)) = &self.project {
             project.name = name.clone();
             project.meta = meta.clone();
             project.resolution = *res;
+            for (key, value) in [("display", display), ("palette", palette)] {
+                match value {
+                    Some(v) => {
+                        project.extra.insert(key.into(), v.clone());
+                    }
+                    None => {
+                        project.extra.remove(key);
+                    }
+                }
+            }
         }
         if let Some((a, controllers)) = &self.animations {
             project.animations = a.clone();

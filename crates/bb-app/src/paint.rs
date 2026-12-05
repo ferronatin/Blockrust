@@ -243,7 +243,10 @@ fn apply_at(app: &mut BlockrustApp, texture: Uuid, px: (i64, i64), first: bool) 
             .and_then(|e| e.canvas.pick(px.0, px.1))
         {
             app.paint.color = Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3].max(1));
-            app.set_status(format!("Picked #{:02x}{:02x}{:02x}", c[0], c[1], c[2]));
+            app.set_status(format!(
+                "Cor selecionada: #{:02x}{:02x}{:02x}",
+                c[0], c[1], c[2]
+            ));
         }
         return;
     }
@@ -488,7 +491,7 @@ pub fn viewport_interact(
     };
     let Some(texture) = hit.texture else {
         if app.paint.stroke.is_none() {
-            app.set_status("This face has no texture: apply or create one in the Textures panel");
+            app.set_status("Esta face não tem textura: aplique ou crie uma no painel Texturas");
         }
         return true;
     };
@@ -516,7 +519,7 @@ pub fn toolbar(app: &mut BlockrustApp, ui: &mut egui::Ui) {
         if app.paint.shape == bb_texture::BrushShape::Round {
             ui.add(
                 egui::Slider::new(&mut app.paint.softness, 0.0..=1.0)
-                    .text("Softness")
+                    .text("Suavidade")
                     .fixed_decimals(2),
             );
         }
@@ -537,7 +540,7 @@ pub fn toolbar(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     }
     ui.add(
         egui::Slider::new(&mut app.paint.opacity, 0.0..=1.0)
-            .text("Opacity")
+            .text("Opacidade")
             .fixed_decimals(2),
     );
     ui.add(
@@ -571,10 +574,8 @@ pub fn toolbar(app: &mut BlockrustApp, ui: &mut egui::Ui) {
 
 /// Layers of the active texture (right panel in Paint mode).
 pub fn layers_panel(app: &mut BlockrustApp, ui: &mut egui::Ui) {
-    ui.heading("Layers");
-    ui.separator();
     let Some(texture) = crate::uv_panel::active_texture(app).map(|t| t.uuid) else {
-        ui.weak("No texture. Create or import one below.");
+        ui.weak("Nenhuma textura. Crie ou importe uma no painel Texturas.");
         return;
     };
     if !ensure_canvas(app, texture) {
@@ -583,9 +584,9 @@ pub fn layers_panel(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     let canvas = app.paint.canvas(texture).cloned().expect("ensured above");
     let active = app.paint.layer_of(texture).min(canvas.layers.len() - 1);
     if !canvas.layers_enabled {
-        ui.weak("This texture has a single image.");
-        if ui.button("Enable Layers").clicked() {
-            edit_canvas(app, texture, "Enable Layers", |c, _| c.enable_layers());
+        ui.weak("Esta textura tem uma única imagem.");
+        if ui.button("Ativar camadas").clicked() {
+            edit_canvas(app, texture, "Ativar camadas", |c, _| c.enable_layers());
         }
         return;
     }
@@ -615,13 +616,13 @@ pub fn layers_panel(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     egui::Grid::new("layer_props")
         .num_columns(2)
         .show(ui, |ui| {
-            ui.label("Name");
+            ui.label("Nome");
             ui.text_edit_singleline(&mut name);
             ui.end_row();
-            ui.label("Opacity");
+            ui.label("Opacidade");
             ui.add(egui::Slider::new(&mut opacity, 0.0..=100.0).fixed_decimals(0));
             ui.end_row();
-            ui.label("Blend");
+            ui.label("Mesclagem");
             egui::ComboBox::from_id_salt("blend_mode")
                 .selected_text(&blend)
                 .show_ui(ui, |ui| {
@@ -659,14 +660,14 @@ pub fn layers_panel(app: &mut BlockrustApp, ui: &mut egui::Ui) {
             });
         }
         let n = canvas.layers.len();
-        if ui.add_enabled(n > 1, egui::Button::new("Delete")).clicked() {
+        if ui.add_enabled(n > 1, egui::Button::new("Apagar")).clicked() {
             edit_canvas(app, texture, "Delete Layer", |c, active| {
                 c.layers.remove(*active);
                 *active = active.saturating_sub(1);
             });
         }
         if ui
-            .add_enabled(active + 1 < n, egui::Button::new("Up"))
+            .add_enabled(active + 1 < n, egui::Button::new("Subir"))
             .clicked()
         {
             edit_canvas(app, texture, "Move Layer", |c, active| {
@@ -675,7 +676,7 @@ pub fn layers_panel(app: &mut BlockrustApp, ui: &mut egui::Ui) {
             });
         }
         if ui
-            .add_enabled(active > 0, egui::Button::new("Down"))
+            .add_enabled(active > 0, egui::Button::new("Descer"))
             .clicked()
         {
             edit_canvas(app, texture, "Move Layer", |c, active| {

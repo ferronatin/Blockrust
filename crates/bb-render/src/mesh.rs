@@ -57,6 +57,8 @@ pub struct SceneOptions {
     pub solid: bool,
     /// Animation pose applied to the bones.
     pub pose: Option<bb_core::Pose>,
+    /// Transform of the whole model (Display mode previews).
+    pub model_matrix: Option<Mat4>,
 }
 
 impl Default for SceneOptions {
@@ -67,6 +69,7 @@ impl Default for SceneOptions {
             show_grid: true,
             solid: false,
             pose: None,
+            model_matrix: None,
         }
     }
 }
@@ -372,6 +375,15 @@ impl SceneMesh {
 
         push_tris_until(&mut scene, None);
 
+        if let Some(m) = options.model_matrix {
+            for v in &mut scene.vertices {
+                v.position = m.transform_point3(Vec3::from(v.position)).to_array();
+            }
+            for l in &mut scene.overlay_lines {
+                l.position = m.transform_point3(Vec3::from(l.position)).to_array();
+            }
+        }
+
         if options.show_grid {
             scene.add_grid(project);
         }
@@ -385,8 +397,8 @@ impl SceneMesh {
         } else {
             (-8.0, 8.0)
         };
-        let minor = [0.42, 0.42, 0.45, 0.35];
-        let major = [0.6, 0.6, 0.65, 0.7];
+        let minor = [0.05, 0.053, 0.064, 1.0];
+        let major = [0.11, 0.115, 0.135, 1.0];
         let mut line = |a: Vec3, b: Vec3, c: [f32; 4]| {
             self.lines.push(LineVertex {
                 position: a.into(),

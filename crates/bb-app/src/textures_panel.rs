@@ -44,83 +44,77 @@ impl Thumbnails {
 }
 
 pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.heading("Textures");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Import…").clicked() {
-                app.import_texture_dialog();
-            }
-            if ui
-                .small_button("+ New")
-                .on_hover_text("Create a blank texture")
-                .clicked()
-            {
-                app.new_texture();
-            }
-        });
-    });
-    ui.separator();
+    use crate::theme as t;
     if app.project.textures.is_empty() {
-        ui.weak("No textures. Import a PNG or drop it on the window.");
         return;
     }
-
     let dir = app.project_dir();
     let has_selection = !app.selected_elements().is_empty();
     let mut apply = None;
     let mut remove = None;
     let textures = app.project.textures.clone();
     for texture in &textures {
-        ui.horizontal(|ui| {
-            let thumb = app.thumbnails.get(ui.ctx(), texture, dir.as_deref());
-            let active =
-                crate::uv_panel::active_texture(app).is_some_and(|t| t.uuid == texture.uuid);
-            let response = match &thumb {
-                Some((handle, _)) => ui.add(
-                    egui::Image::new(handle)
-                        .fit_to_exact_size(egui::vec2(40.0, 40.0))
-                        .sense(egui::Sense::click()),
-                ),
-                None => ui.add_sized([40.0, 40.0], egui::Button::new("?")),
-            };
-            if active {
-                ui.painter().rect_stroke(
-                    response.rect.expand(2.0),
-                    2.0,
-                    egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
-                    egui::StrokeKind::Outside,
-                );
+        let thumb = app.thumbnails.get(ui.ctx(), texture, dir.as_deref());
+        let active = crate::uv_panel::active_texture(app).is_some_and(|x| x.uuid == texture.uuid);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::click());
+        let painter = ui.painter_at(rect);
+        if active {
+            painter.rect_filled(rect, 0.0, t::SELECTED);
+        } else if response.hovered() {
+            painter.rect_filled(rect, 0.0, t::ELEVATED);
+        }
+        let img =
+            egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 4.0), egui::vec2(48.0, 48.0));
+        painter.rect_filled(img, 0.0, t::CHECKERBOARD);
+        if let Some((handle, _)) = &thumb {
+            egui::Image::new(handle).paint_at(ui, img);
+        }
+        painter.text(
+            egui::pos2(img.right() + 10.0, rect.top() + 18.0),
+            egui::Align2::LEFT_CENTER,
+            &texture.name,
+            egui::FontId::proportional(15.5),
+            if active { t::LIGHT } else { t::TEXT },
+        );
+        let size = match &thumb {
+            Some((_, [w, h])) => format!("{w} × {h} px"),
+            None => "imagem não encontrada".into(),
+        };
+        painter.text(
+            egui::pos2(img.right() + 10.0, rect.top() + 38.0),
+            egui::Align2::LEFT_CENTER,
+            size,
+            egui::FontId::proportional(13.5),
+            t::SUBTLE,
+        );
+        if response.clicked() {
+            app.active_texture = Some(texture.uuid);
+        }
+        if response.double_clicked() && has_selection {
+            apply = Some(texture.uuid);
+        }
+        response.context_menu(|ui| {
+            if ui
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new("Aplicar aos elementos selecionados"),
+                )
+                .clicked()
+            {
+                apply = Some(texture.uuid);
+                ui.close();
             }
-            if response.on_hover_text("Show in the texture view").clicked() {
-                app.active_texture = Some(texture.uuid);
+            if ui.button("Apagar").clicked() {
+                remove = Some(texture.uuid);
+                ui.close();
             }
-            ui.vertical(|ui| {
-                ui.label(&texture.name);
-                if let Some((_, [w, h])) = thumb {
-                    ui.weak(format!("{w} × {h} px"));
-                } else {
-                    ui.weak("image not found");
-                }
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(has_selection, egui::Button::new("Apply").small())
-                        .on_hover_text("Use on every face of the selected cubes")
-                        .clicked()
-                    {
-                        apply = Some(texture.uuid);
-                    }
-                    if ui.small_button("Delete").clicked() {
-                        remove = Some(texture.uuid);
-                    }
-                });
-            });
         });
-        ui.add_space(4.0);
     }
-    if let Some(t) = apply {
-        app.apply_texture_to_selection(t);
+    if let Some(x) = apply {
+        app.apply_texture_to_selection(x);
     }
-    if let Some(t) = remove {
-        app.remove_texture(t);
+    if let Some(x) = remove {
+        app.remove_texture(x);
     }
 }

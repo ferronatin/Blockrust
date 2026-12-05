@@ -40,11 +40,9 @@ fn vec3(ui: &mut egui::Ui, v: &mut Vec3d, speed: f64) -> bool {
 }
 
 pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
-    ui.heading("Element");
-    ui.separator();
     match app.selection.as_slice() {
         [] => {
-            ui.weak("Nothing selected. Click a cube in the viewport or the outliner.");
+            ui.weak("Nada selecionado. Clique num cubo no visualizador ou no organizador.");
             project_props(app, ui);
         }
         [one] => {
@@ -67,7 +65,9 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
                 null_object_props(app, ui, id);
             } else if let Some(e) = app.project.element(id) {
                 ui.label(format!("{} ({})", e.name(), e.kind()));
-                ui.weak("Editing this element type is not supported yet. It is kept unchanged when saving.");
+                ui.weak(
+                    "Este tipo de elemento ainda não pode ser editado. Ele é mantido ao salvar.",
+                );
             }
         }
         many => {
@@ -78,7 +78,7 @@ pub fn show(app: &mut BlockrustApp, ui: &mut egui::Ui) {
 
 fn project_props(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
-    ui.strong("Project");
+    ui.strong("Projeto");
     let mut name = app.project.name.clone();
     let mut res = [app.project.resolution.width, app.project.resolution.height];
     let mut box_uv = app.project.meta.box_uv;
@@ -86,13 +86,13 @@ fn project_props(app: &mut BlockrustApp, ui: &mut egui::Ui) {
     egui::Grid::new("project_props")
         .num_columns(2)
         .show(ui, |ui| {
-            ui.label("Name");
+            ui.label("Nome");
             changed |= ui.text_edit_singleline(&mut name).changed();
             ui.end_row();
-            ui.label("Format");
+            ui.label("Formato");
             ui.label(&app.project.meta.model_format);
             ui.end_row();
-            ui.label("Texture size");
+            ui.label("Tamanho da textura");
             ui.horizontal(|ui| {
                 changed |= ui
                     .add(DragValue::new(&mut res[0]).range(1.0..=4096.0).speed(1))
@@ -129,11 +129,11 @@ fn cube_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         .num_columns(2)
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
-            ui.label("Name");
+            ui.label("Nome");
             ui.text_edit_singleline(&mut c.name);
             ui.end_row();
 
-            ui.label("Size");
+            ui.label("Tamanho");
             let mut size = c.size();
             if vec3(ui, &mut size, 0.1) {
                 for i in 0..3 {
@@ -142,7 +142,7 @@ fn cube_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
             }
             ui.end_row();
 
-            ui.label("Position");
+            ui.label("Posição");
             let mut pos = c.from;
             if vec3(ui, &mut pos, 0.1) {
                 // Moving the cube carries its pivot along, like the move tool.
@@ -155,15 +155,15 @@ fn cube_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
             }
             ui.end_row();
 
-            ui.label("Pivot");
+            ui.label("Pivô");
             vec3(ui, &mut c.origin, 0.1);
             ui.end_row();
 
-            ui.label("Rotation");
+            ui.label("Rotação");
             vec3(ui, &mut c.rotation, if java { 22.5 / 10.0 } else { 0.5 });
             ui.end_row();
 
-            ui.label("Inflate");
+            ui.label("Aumentar");
             if ui
                 .add(DragValue::new(&mut c.inflate).speed(0.05).max_decimals(4))
                 .changed()
@@ -172,19 +172,19 @@ fn cube_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
             }
             ui.end_row();
 
-            ui.label("Options");
+            ui.label("Opções");
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut c.box_uv, "Box UV");
-                ui.checkbox(&mut c.mirror_uv, "Mirror UV");
-                ui.checkbox(&mut c.shade, "Shade");
+                ui.checkbox(&mut c.mirror_uv, "Espelhar UV");
+                ui.checkbox(&mut c.shade, "Sombrear");
                 if java {
-                    ui.checkbox(&mut c.rescale, "Rescale");
+                    ui.checkbox(&mut c.rescale, "Redimensionar");
                 }
             });
             ui.end_row();
 
             if c.box_uv {
-                ui.label("UV Offset");
+                ui.label("Deslocamento UV");
                 ui.horizontal(|ui| {
                     ui.add(DragValue::new(&mut c.uv_offset[0]).speed(0.2));
                     ui.add(DragValue::new(&mut c.uv_offset[1]).speed(0.2));
@@ -226,18 +226,18 @@ fn group_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         .num_columns(2)
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
-            ui.label("Name");
+            ui.label("Nome");
             ui.text_edit_singleline(&mut g.name);
             ui.end_row();
-            ui.label("Pivot");
+            ui.label("Pivô");
             vec3(ui, &mut g.origin, 0.1);
             ui.end_row();
-            ui.label("Rotation");
+            ui.label("Rotação");
             vec3(ui, &mut g.rotation, 0.5);
             ui.end_row();
         });
     if !app.project.is_bone_rig() {
-        ui.weak("In this format groups are folders: pivot and rotation do not move the cubes.");
+        ui.weak("Neste formato os grupos são pastas: pivô e rotação não movem os cubos.");
     }
     if g != before {
         app.begin_edit("Change Group", Aspects::groups([id]));
@@ -257,16 +257,16 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         .num_columns(2)
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
-            ui.label("Name");
+            ui.label("Nome");
             ui.text_edit_singleline(&mut m.name);
             ui.end_row();
-            ui.label("Pivot");
+            ui.label("Pivô");
             vec3(ui, &mut m.origin, 0.1);
             ui.end_row();
-            ui.label("Rotation");
+            ui.label("Rotação");
             vec3(ui, &mut m.rotation, 0.5);
             ui.end_row();
-            ui.label("Shading");
+            ui.label("Sombreamento");
             egui::ComboBox::from_id_salt("mesh_shading")
                 .selected_text(&m.shading)
                 .show_ui(ui, |ui| {
@@ -274,7 +274,7 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
                     ui.selectable_value(&mut m.shading, "smooth".to_string(), "smooth");
                 });
             ui.end_row();
-            ui.label("Geometry");
+            ui.label("Geometria");
             ui.label(format!(
                 "{} vertices · {} faces",
                 m.vertices.len(),
@@ -286,7 +286,7 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
     // Mesh edit mode: move the selected vertices numerically.
     if let Some(edit) = app.mesh_edit.clone().filter(|e| e.mesh == id) {
         ui.add_space(6.0);
-        ui.strong("Edit mode");
+        ui.strong("Modo de edição");
         ui.label(format!(
             "{} vertices · {} edges · {} faces selected",
             edit.vertices.len(),
@@ -296,7 +296,7 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         if let Some(center) = m.center_of(edit.vertices.iter().map(String::as_str)) {
             let mut c = center.to_array();
             ui.horizontal(|ui| {
-                ui.label("Center");
+                ui.label("Centro");
                 if vec3(ui, &mut c, 0.1) {
                     let delta = [c[0] - center.x, c[1] - center.y, c[2] - center.z];
                     m.translate_vertices(&edit.vertices, delta);
@@ -304,24 +304,24 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
             });
         }
         ui.horizontal(|ui| {
-            if ui.button("Extrude").on_hover_text("Shift+E").clicked() {
+            if ui.button("Extrudar").on_hover_text("Shift+E").clicked() {
                 app.extrude_selected_faces();
             }
             if ui
-                .button("Loop Cut")
-                .on_hover_text("Ctrl+R: select an edge first")
+                .button("Corte em loop")
+                .on_hover_text("Ctrl+R: selecione uma aresta antes")
                 .clicked()
             {
                 app.loop_cut_selected();
             }
             if ui
-                .button("Knife")
-                .on_hover_text("K: select two vertices of one face")
+                .button("Bisturi")
+                .on_hover_text("K: selecione dois vértices de uma face")
                 .clicked()
             {
                 app.knife_selected();
             }
-            if ui.button("Delete").on_hover_text("Del").clicked() {
+            if ui.button("Apagar").on_hover_text("Del").clicked() {
                 app.delete_mesh_selection();
             }
         });
@@ -329,7 +329,7 @@ fn mesh_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
             return; // a button above already changed the mesh
         }
     } else {
-        ui.weak("Press Tab to edit vertices and faces.");
+        ui.weak("Pressione Tab para editar vértices e faces.");
     }
 
     if m != before {
@@ -346,19 +346,19 @@ fn null_object_props(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid) {
         return;
     };
     let mut o = before.clone();
-    ui.label(RichText::new("Null object").strong());
+    ui.label(RichText::new("Objeto nulo").strong());
     egui::Grid::new("null_props")
         .num_columns(2)
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
-            ui.label("Name");
+            ui.label("Nome");
             let mut name = o.name.clone();
             if ui.text_edit_singleline(&mut name).changed() {
                 o.name = name.clone();
                 o.data.insert("name".into(), serde_json::json!(name));
             }
             ui.end_row();
-            ui.label("Position");
+            ui.label("Posição");
             let mut p = o.position();
             if vec3(ui, &mut p, 0.1) {
                 o.set_position(p);
@@ -412,12 +412,12 @@ pub fn null_object_settings(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid)
             .iter()
             .chain(points.iter())
             .find(|(u, _)| *u == current)
-            .map_or("None", |(_, n)| n.as_str())
+            .map_or("Nenhum", |(_, n)| n.as_str())
             .to_owned();
         egui::ComboBox::from_id_salt(("ik", key))
             .selected_text(shown)
             .show_ui(ui, |ui| {
-                if ui.selectable_label(current.is_empty(), "None").clicked() {
+                if ui.selectable_label(current.is_empty(), "Nenhum").clicked() {
                     o.set_str_field(key, "");
                 }
                 let list = groups.iter().chain(points.iter().filter(|_| with_points));
@@ -430,23 +430,23 @@ pub fn null_object_settings(app: &mut BlockrustApp, ui: &mut egui::Ui, id: Uuid)
         ui.end_row();
     };
     ui.add_space(4.0);
-    ui.label(RichText::new("Inverse kinematics").strong());
+    ui.label(RichText::new("Cinemática inversa").strong());
     egui::Grid::new("ik_props")
         .num_columns(2)
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
-            pick(ui, &mut o, "ik_target", "IK target", true);
-            pick(ui, &mut o, "ik_source", "IK source", false);
-            pick(ui, &mut o, "ik_pole", "Pole", true);
-            ui.label("Lock rotation");
+            pick(ui, &mut o, "ik_target", "Alvo IK", true);
+            pick(ui, &mut o, "ik_source", "Origem IK", false);
+            pick(ui, &mut o, "ik_pole", "Polo", true);
+            ui.label("Travar rotação");
             let mut lock = o.bool_field("lock_ik_target_rotation");
-            if ui.checkbox(&mut lock, "keep target rotation").changed() {
+            if ui.checkbox(&mut lock, "manter rotação do alvo").changed() {
                 o.data
                     .insert("lock_ik_target_rotation".into(), serde_json::json!(lock));
             }
             ui.end_row();
         });
-    ui.weak("Animate the null object's position: the chain from the source (or the null object's parent) to the target follows it.");
+    ui.weak("Anime a posição do objeto nulo: a cadeia da origem (ou do pai do objeto nulo) até o alvo o segue.");
     if o != before {
         app.begin_edit("Change IK", Aspects::elements([id]));
         if let Some(target) = app.project.element_mut(id) {
